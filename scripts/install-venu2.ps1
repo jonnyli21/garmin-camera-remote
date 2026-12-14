@@ -67,22 +67,27 @@ if ($targets.Count -eq 1) {
             })
             if ($appsFolders.Count -eq 1) {
                 $apps = $appsFolders[0]
-                if ($apps.ParseName($file.Name)) {
-                    Write-Output 'Replacing an existing app on a portable Venu 2 requires File Explorer.'
-                } else {
-                    $apps.CopyHere($PublishedArtifact)
-                    for ($attempt = 0; $attempt -lt 20; $attempt++) {
-                        Start-Sleep -Milliseconds 250
-                        $copied = $apps.ParseName($file.Name)
-                        # Portable devices expose the byte count through System.Size.
-                        if ($copied -and $copied.ExtendedProperty('System.Size') -eq $file.Length) {
-                            Write-Output "Copied $($file.Name) to GARMIN\APPS on the portable Venu 2."
-                            Write-Output 'When the transfer finishes, unplug the watch and open Camera Remote from the app list.'
-                            exit 0
-                        }
-                    }
-                    Write-Warning 'Windows did not confirm the portable-device copy. Check File Explorer for a transfer in progress before copying manually.'
+                Add-Type -Path (Join-Path $PSScriptRoot 'ShellFileCopy.cs')
+                [ShellFileCopy]::Copy($file.FullName, $apps.Self)
+                $copied = $apps.ParseName($file.Name)
+                if (!$copied) {
+                    throw "Windows did not find $($file.Name) after copying."
                 }
+                $readback = Join-Path $file.DirectoryName ('verify-' + [guid]::NewGuid().ToString('N'))
+                $readbackFile = Join-Path $readback $file.Name
+                New-Item -ItemType Directory -Path $readback | Out-Null
+                try {
+                    [ShellFileCopy]::Copy($copied, $readback)
+                    if ((Get-FileHash -LiteralPath $readbackFile).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+                        throw 'The PRG read back from the Venu 2 differs from the signed build.'
+                    }
+                } finally {
+                    [IO.File]::Delete($readbackFile)
+                    [IO.Directory]::Delete($readback)
+                }
+                Write-Output "Copied and verified $($file.Name) in GARMIN\APPS on the portable Venu 2."
+                Write-Output 'Unplug the watch and open Camera Remote from the app list.'
+                exit 0
             }
         } elseif ($portableTargets.Count -gt 1) {
             Write-Warning 'Multiple portable Venu 2 devices were found. Disconnect the other watches to copy automatically.'

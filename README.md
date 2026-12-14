@@ -21,6 +21,6 @@ Set `JAVA_HOME` if Java is outside `PATH`. Set `CIQ_SDK` to an SDK root if you w
 
 In the Venu 2 simulator, check that **Shutter** and **Test mode** appear. Tap outside the shutter and verify the display stays at **Test mode**. Tap **Shutter** and check for **Test presses: 1**, then press the top button and check for **Test presses: 2**. This build records shutter presses locally for the smoke test.
 
-Connect the physical Venu 2 over USB and run `bash scripts/watch-deploy.sh watch`. The command can copy the signed app to one identifiable Venu 2 exposed as a drive or install it for the first time on a portable Venu 2. If the command prints manual sideload steps, copy `watch/bin/CameraRemote.prg` to the watch's `GARMIN/APPS` folder in File Explorer. Eject if offered, unplug, and open **Camera Remote** from the watch's app list. Repeat the shutter smoke test on the watch.
+Connect the physical Venu 2 over USB and run `bash scripts/watch-deploy.sh watch`. The command installs or updates the signed app on one identifiable Venu 2. For a Windows portable device, it reads the copied PRG back to verify the transfer. If the command prints manual sideload steps, copy `watch/bin/CameraRemote.prg` to the watch's `GARMIN/APPS` folder in File Explorer. Eject if offered, unplug, and open **Camera Remote** from the watch's app list. Repeat the shutter smoke test on the watch.
 
 Run `bash scripts/watch-deploy.sh build` for the signed PRG alone, or `bash scripts/tests/watch-deploy.sh` for automated workflow checks.
