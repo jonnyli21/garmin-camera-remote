@@ -2,6 +2,15 @@
 
 The target pair is a Garmin Venu 2 and a Samsung Galaxy S22+ running Android 16 with One UI 8.0. Both apps live in this repository and are sideloaded for personal use. The first usable milestone is a reliable remote shutter with the phone viewfinder. The final watch preview should reproduce that viewfinder's full composition at the best practical quality and refresh rate.
 
+## Repository layout
+
+- `watch/` holds the Monkey C watch project and its Connect IQ build configuration.
+- `android/` holds the Kotlin companion app and its Gradle project.
+- `scripts/` holds the Git Bash commands for preflight, build, deployment, and smoke tests.
+- `docs/` holds the implementation plan, ADRs, and contributor guidance.
+
+The first watch and Android deployment tickets set up their respective projects using each SDK's directory conventions and add their commands to `scripts/`.
+
 ## Agreed behavior
 
 - Opening the Android companion app starts the live phone viewfinder as soon as camera permission and the camera are ready. The screen stays awake while the viewfinder is visible. The watch enables its shutter when the phone reports the camera is ready over the link. Leaving the app or locking the phone makes the camera unavailable to the watch.
