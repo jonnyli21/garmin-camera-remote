@@ -74,7 +74,8 @@ if ($targets.Count -eq 1) {
                     for ($attempt = 0; $attempt -lt 20; $attempt++) {
                         Start-Sleep -Milliseconds 250
                         $copied = $apps.ParseName($file.Name)
-                        if ($copied -and $copied.Size -eq $file.Length) {
+                        # Portable devices expose the byte count through System.Size.
+                        if ($copied -and $copied.ExtendedProperty('System.Size') -eq $file.Length) {
                             Write-Output "Copied $($file.Name) to GARMIN\APPS on the portable Venu 2."
                             Write-Output 'When the transfer finishes, unplug the watch and open Camera Remote from the app list.'
                             exit 0
