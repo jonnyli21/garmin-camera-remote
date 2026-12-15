@@ -53,6 +53,8 @@ cat > "$project/android/gradlew.bat" <<'EOF'
 if not "%~1"==":app:assembleDebug" exit /b 3
 if not exist "%ANDROID_HOME%\platforms\android-36\android.jar" exit /b 4
 if not exist "%JAVA_HOME%\bin\java.exe" exit /b 5
+if exist local.properties exit /b 7
+if "%~2"=="--dry-run" exit /b 0
 mkdir app\build\outputs\apk\debug
 echo Debug APK>app\build\outputs\apk\debug\app-debug.apk
 EOF
@@ -82,6 +84,15 @@ esac
 EOF
 chmod +x "$JAVA_HOME/bin/java.exe" "$ANDROID_HOME/platform-tools/adb.exe"
 
+output=$(bash "$deployment" preflight 2>&1)
+expect_message 'Android preflight passed'
+[[ ! -e $project/android/app/build ]]
+touch "$project/android/local.properties"
+expect_failure preflight
+expect_message 'Check android/local.properties'
+rm -- "$project/android/local.properties"
+printf 'PASS: preflight checks Gradle configuration without building\n'
+
 expect_failure deploy
 expect_message 'Multiple ADB targets are ready'
 expect_message 'phone-123'
@@ -94,6 +105,11 @@ printf 'PASS: deployment requires selection and rejects an unauthorized target\n
 output=$(bash "$deployment" deploy --serial emulator-5554 2>&1)
 expect_message 'Success'
 printf 'PASS: deployment builds and installs to the selected target with spaces in both paths\n'
+
+touch "$project/android/local.properties"
+expect_failure deploy --serial emulator-5554
+expect_message 'Debug build failed'
+printf 'PASS: a failed build prevents deployment of an older APK\n'
 
 output=$(ANDROID_SERIAL=phone-123 bash "$deployment" smoke 2>&1)
 expect_message 'Camera Remote launch passed'

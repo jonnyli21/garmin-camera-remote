@@ -99,20 +99,21 @@ if (( errors )); then
 fi
 
 run_gradle() {
-    cmd.exe /d /c gradlew.bat "$@"
+    cmd.exe /d /c call gradlew.bat "$@"
 }
 
-if [[ $action == preflight ]]; then
-    run_gradle --version || fail 'Gradle wrapper failed. Check JAVA_HOME and access to the Gradle distribution above.'
-    printf 'Android preflight passed.\n'
-    exit 0
-fi
-
 if [[ $action != build ]]; then
-    serial=${serial:-${ANDROID_SERIAL:-}}
     if ! devices=$("$adb" devices -l); then
         fail 'ADB could not list devices. Check the Platform-Tools installation and ADB server.'
     fi
+    if [[ $action == preflight ]]; then
+        run_gradle :app:assembleDebug --dry-run ||
+            fail 'Gradle could not configure the debug build. Check android/local.properties, JAVA_HOME and access to the Gradle repositories. See the output above.'
+        printf 'Android preflight passed.\n'
+        exit 0
+    fi
+
+    serial=${serial:-${ANDROID_SERIAL:-}}
     devices=${devices//$'\r'/}
     ready=()
     while read -r device state _; do
