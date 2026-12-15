@@ -1,0 +1,224 @@
+package io.github.jonnyli21.cameraremote
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.garmin.android.connectiq.ConnectIQ
+import com.garmin.android.connectiq.ConnectIQ.IQMessageStatus
+import com.garmin.android.connectiq.IQApp
+import com.garmin.android.connectiq.IQDevice
+import com.garmin.android.connectiq.IQDevice.IQDeviceStatus
+import com.garmin.android.connectiq.exception.InvalidStateException
+import com.garmin.android.connectiq.exception.ServiceUnavailableException
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class CompanionLink(
+    private val activity: ComponentActivity,
+    tethered: Boolean,
+) : ConnectIQ.ConnectIQListener {
+    private companion object {
+        const val WATCH_APP_ID = "5801fe3f07ba48b9b69f68e8193fab9d"
+        const val PING = "1:ping:"
+        const val PONG = "1:pong:"
+        const val ACK = "1:ack:"
+        const val TIMEOUT_MS = 5_000L
+        const val PROBE_INTERVAL_MS = 3_000L
+        const val LINK_EXPIRY_MS = 8_000L
+        const val TAG = "CameraRemoteLink"
+    }
+
+    private data class PendingPing(val id: String, val sentAt: Long, val manual: Boolean)
+
+    private val sdk = ConnectIQ.getInstance(
+        activity,
+        if (tethered) ConnectIQ.IQConnectType.TETHERED else ConnectIQ.IQConnectType.WIRELESS,
+    )
+    // The tethered SDK reports incoming messages with an empty application ID.
+    private val watchApp = IQApp(if (tethered) "" else WATCH_APP_ID)
+    private val handler = Handler(Looper.getMainLooper())
+    private val expireLink = Runnable { available = false }
+    private val pingTimeout = Runnable { finishPing("No pong") }
+    private val probe = object : Runnable {
+        override fun run() {
+            if (pending == null) sendPing(manual = false)
+            handler.postDelayed(this, PROBE_INTERVAL_MS)
+        }
+    }
+    private var target: IQDevice? = null
+    private var pending by mutableStateOf<PendingPing?>(null)
+    private var foreground = false
+    private var closed = false
+
+    var transportStatus by mutableStateOf("Connecting to Garmin")
+        private set
+    private var transportConnected by mutableStateOf(false)
+    var available by mutableStateOf(false)
+        private set
+    var result by mutableStateOf("")
+        private set
+    val canPing: Boolean get() = transportConnected && pending?.manual != true
+
+    fun start() = sdk.initialize(activity, false, this)
+
+    fun resume() {
+        foreground = true
+        handler.post(probe)
+    }
+
+    fun pause() {
+        foreground = false
+        handler.removeCallbacks(probe)
+        handler.removeCallbacks(expireLink)
+        available = false
+        finishPing("")
+    }
+
+    fun close() {
+        closed = true
+        pause()
+        try {
+            sdk.unregisterAllForEvents()
+        } catch (_: InvalidStateException) {
+            // Initialization can fail before the activity closes.
+        }
+        try {
+            sdk.shutdown(activity)
+        } catch (_: InvalidStateException) {
+            // The SDK may already be shut down.
+        }
+    }
+
+    override fun onSdkReady() = activity.runOnUiThread {
+        if (closed) return@runOnUiThread
+        withSdk {
+            val known = sdk.knownDevices.orEmpty()
+            val device = known.singleOrNull { it.friendlyName.equals("Venu 2", ignoreCase = true) }
+                ?: known.singleOrNull()
+            if (device == null) {
+                transportStatus = "Pair a Venu 2 in Garmin Connect and reopen this app"
+                return@withSdk
+            }
+            target = device
+            sdk.registerForDeviceEvents(device) { _, status ->
+                activity.runOnUiThread {
+                    if (!closed) updateDeviceStatus(device, status)
+                }
+            }
+            sdk.registerForAppEvents(device, watchApp) { _, _, messages, status ->
+                activity.runOnUiThread {
+                    if (foreground && transportConnected && status == IQMessageStatus.SUCCESS) {
+                        onMessage(device, messages.singleOrNull() as? String)
+                    }
+                }
+            }
+            updateDeviceStatus(device, sdk.getDeviceStatus(device))
+        }
+    }
+
+    override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) = activity.runOnUiThread {
+        if (!closed) transportLost("Garmin SDK: ${status.name}")
+    }
+
+    override fun onSdkShutDown() = activity.runOnUiThread {
+        if (!closed) transportLost("Garmin service stopped. Reopen this app.")
+    }
+
+    fun ping() = sendPing(manual = true)
+
+    private fun sendPing(manual: Boolean) {
+        val device = target ?: return
+        if (!foreground || !canPing) return
+
+        val ping = PendingPing(UUID.randomUUID().toString(), SystemClock.elapsedRealtime(), manual)
+        pending = ping
+        if (manual) result = "Waiting for pong"
+        handler.removeCallbacks(pingTimeout)
+        handler.postDelayed(pingTimeout, TIMEOUT_MS)
+        send(device, PING + ping.id)
+    }
+
+    private fun onMessage(device: IQDevice, payload: String?) {
+        if (payload == null || payload.length !in (PING.length + 1)..(PING.length + 64)) return
+
+        val id = payload.substring(PING.length)
+        when (payload.substring(0, PING.length)) {
+            PING -> send(device, PONG + id)
+            PONG -> {
+                val ping = pending ?: return
+                if (id != ping.id) return
+                val elapsed = SystemClock.elapsedRealtime() - ping.sentAt
+                if (elapsed >= TIMEOUT_MS) {
+                    finishPing("No pong")
+                    return
+                }
+                markAvailable()
+                send(device, ACK + id)
+                finishPing("Pong: $elapsed ms")
+                if (ping.manual) Log.i(TAG, "phone rtt_ms=$elapsed")
+            }
+        }
+    }
+
+    private fun send(device: IQDevice, payload: String) {
+        activity.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    sdk.sendMessage(device, watchApp, payload, null, true)
+                }
+            } catch (error: InvalidStateException) {
+                Log.w(TAG, "Connect IQ send failed", error)
+            } catch (error: ServiceUnavailableException) {
+                Log.w(TAG, "Connect IQ send failed", error)
+            }
+        }
+    }
+
+    private fun markAvailable() {
+        available = true
+        handler.removeCallbacks(expireLink)
+        handler.postDelayed(expireLink, LINK_EXPIRY_MS)
+    }
+
+    private fun finishPing(message: String) {
+        val ping = pending ?: return
+        pending = null
+        handler.removeCallbacks(pingTimeout)
+        if (ping.manual) result = message
+    }
+
+    private fun updateDeviceStatus(device: IQDevice, status: IQDeviceStatus) {
+        if (status == IQDeviceStatus.CONNECTED) {
+            transportConnected = true
+            transportStatus = "${device.friendlyName} connected"
+        } else {
+            transportLost("${device.friendlyName} disconnected")
+        }
+    }
+
+    private fun transportLost(message: String) {
+        transportConnected = false
+        available = false
+        transportStatus = message
+        handler.removeCallbacks(expireLink)
+        finishPing("Disconnected")
+    }
+
+    private inline fun withSdk(action: () -> Unit) {
+        try {
+            action()
+        } catch (_: InvalidStateException) {
+            transportLost("Garmin service unavailable. Reopen this app.")
+        } catch (_: ServiceUnavailableException) {
+            transportLost("Garmin Connect unavailable. Open it and reopen this app.")
+        }
+    }
+}

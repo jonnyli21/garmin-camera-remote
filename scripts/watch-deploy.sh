@@ -168,7 +168,7 @@ printf 'Signed Venu 2 build: %s\n' "$artifact_windows"
 case "$action" in
     simulator)
         run_sdk connectiq.bat
-        printf 'Smoke test: tap Shutter and verify Test presses changes to 1. Press the top button and verify it changes to 2.\n'
+        printf 'Companion messaging smoke check: docs/messaging-smoke.md\n'
         run_sdk monkeydo.bat "$build_windows" "$product"
         ;;
     watch)

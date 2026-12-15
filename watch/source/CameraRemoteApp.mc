@@ -9,16 +9,16 @@ class CameraRemoteApp extends Application.AppBase {
     }
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
-        var view = new ShutterView();
-        return [view, new ShutterInput(view)];
+        var view = new PingView();
+        return [view, new PingInput(view)];
     }
 }
 
-class ShutterView extends WatchUi.View {
+class PingView extends WatchUi.View {
     private var centerX as Number = 0;
     private var centerY as Number = 0;
     private var radius as Number = 0;
-    private var presses as Number = 0;
+    private var link as CompanionLink = new CompanionLink();
 
     function initialize() {
         View.initialize();
@@ -30,45 +30,54 @@ class ShutterView extends WatchUi.View {
         radius = dc.getWidth() / 5;
     }
 
+    function onShow() as Void {
+        link.start();
+    }
+
+    function onHide() as Void {
+        link.stop();
+    }
+
     function onUpdate(dc as Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
         dc.fillCircle(centerX, centerY, radius);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(centerX, centerY, Graphics.FONT_SMALL, "Shutter",
+        dc.drawText(centerX, centerY, Graphics.FONT_XTINY, "Ping phone",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var status = presses == 0 ? "Test mode" : "Test presses: " + presses;
-        dc.drawText(centerX, centerY + radius + 16, Graphics.FONT_XTINY, status,
+        var status = link.available ? "Link available" : "Link unavailable";
+        dc.drawText(centerX, centerY - radius - 36, Graphics.FONT_XTINY, status,
+            Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(centerX, centerY + radius + 16, Graphics.FONT_XTINY, link.result,
             Graphics.TEXT_JUSTIFY_CENTER);
     }
 
-    function pressShutter() as Void {
-        presses += 1;
-        WatchUi.requestUpdate();
+    function pressPing() as Void {
+        link.ping();
     }
 
-    function tapShutter(x as Number, y as Number) as Void {
+    function tapPing(x as Number, y as Number) as Void {
         var offsetX = x - centerX;
         var offsetY = y - centerY;
         if (offsetX * offsetX + offsetY * offsetY <= radius * radius) {
-            pressShutter();
+            pressPing();
         }
     }
 }
 
-class ShutterInput extends WatchUi.InputDelegate {
-    private var view as ShutterView;
+class PingInput extends WatchUi.InputDelegate {
+    private var view as PingView;
 
-    function initialize(shutterView as ShutterView) {
+    function initialize(pingView as PingView) {
         InputDelegate.initialize();
-        view = shutterView;
+        view = pingView;
     }
 
     function onTap(event as WatchUi.ClickEvent) as Boolean {
         var coordinates = event.getCoordinates();
-        view.tapShutter(coordinates[0], coordinates[1]);
+        view.tapPing(coordinates[0], coordinates[1]);
         return true;
     }
 
@@ -76,7 +85,7 @@ class ShutterInput extends WatchUi.InputDelegate {
         if (event.getKey() != WatchUi.KEY_ENTER) {
             return false;
         }
-        view.pressShutter();
+        view.pressPing();
         return true;
     }
 }
