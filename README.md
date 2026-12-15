@@ -38,6 +38,8 @@ Set `JAVA_HOME` if Java is outside `PATH`. Set `CIQ_SDK` to an SDK root if you w
 
 In the Venu 2 simulator, check that **Ping phone** and **Link unavailable** appear before you connect the companion. Follow the [companion messaging smoke check](docs/messaging-smoke.md) to test ping/pong and disconnect recovery.
 
+The [synthetic Preview Frame probe](docs/preview-probe.md) compares payloads and renderers and gives the offline hardware test steps.
+
 Connect the physical Venu 2 over USB and run `bash scripts/watch-deploy.sh watch`. The command installs or updates the signed app on one identifiable Venu 2. For a Windows portable device, it reads the copied PRG back to verify the transfer. If the command prints manual sideload steps, copy `watch/bin/CameraRemote.prg` to the watch's `GARMIN/APPS` folder in File Explorer. Eject if offered, unplug, and open **Camera Remote** from the watch's app list. Follow the [offline physical-pair check](docs/messaging-smoke.md#physical-pair).
 
 Run `bash scripts/watch-deploy.sh build` for the signed PRG alone, or `bash scripts/tests/watch-deploy.sh` for automated workflow checks.

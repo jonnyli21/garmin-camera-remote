@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,7 +32,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     ) {
@@ -44,6 +46,12 @@ class MainActivity : ComponentActivity() {
                             Text("Ping watch")
                         }
                         if (link.result.isNotEmpty()) Text(link.result)
+                        for (trial in PreviewTrial.entries) {
+                            Button(onClick = { link.sendPreview(trial) }, enabled = link.canSendPreview) {
+                                Text(trial.label)
+                            }
+                        }
+                        if (link.preview.result.isNotEmpty()) Text(link.preview.result)
                     }
                 }
             }

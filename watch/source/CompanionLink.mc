@@ -23,6 +23,7 @@ class CompanionLink {
 
     var available as Boolean = false;
     var result as String = "";
+    var preview as PreviewProbe = new PreviewProbe();
 
     function initialize() {
         session = Time.now().value().toString() + "-" + System.getTimer();
@@ -41,6 +42,7 @@ class CompanionLink {
         lastReceivedAt = null;
         available = false;
         result = "";
+        preview.reset();
     }
 
     function ping() as Void {
@@ -88,6 +90,9 @@ class CompanionLink {
 
     function onMessage(message as Communications.PhoneAppMessage) as Void {
         var payload = message.data;
+        if (preview.receive(payload)) {
+            return;
+        }
         if (!(payload instanceof String)) {
             return;
         }

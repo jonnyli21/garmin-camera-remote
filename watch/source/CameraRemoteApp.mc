@@ -26,8 +26,8 @@ class PingView extends WatchUi.View {
 
     function onLayout(dc as Dc) as Void {
         centerX = dc.getWidth() / 2;
-        centerY = dc.getHeight() / 2;
-        radius = dc.getWidth() / 5;
+        centerY = dc.getHeight() * 10 / 13;
+        radius = dc.getWidth() / 7;
     }
 
     function onShow() as Void {
@@ -41,6 +41,8 @@ class PingView extends WatchUi.View {
     function onUpdate(dc as Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
+        link.preview.draw(dc, centerX - link.preview.DISPLAY_SIZE / 2, dc.getHeight() / 4);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(centerX, centerY, radius);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.drawText(centerX, centerY, Graphics.FONT_XTINY, "Ping phone",
@@ -48,9 +50,11 @@ class PingView extends WatchUi.View {
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var status = link.available ? "Link available" : "Link unavailable";
-        dc.drawText(centerX, centerY - radius - 36, Graphics.FONT_XTINY, status,
+        dc.drawText(centerX, dc.getHeight() / 9, Graphics.FONT_XTINY, status,
             Graphics.TEXT_JUSTIFY_CENTER);
-        dc.drawText(centerX, centerY + radius + 16, Graphics.FONT_XTINY, link.result,
+        dc.drawText(centerX, dc.getHeight() / 4 + link.preview.DISPLAY_SIZE + 4, Graphics.FONT_XTINY,
+            link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.result,
             Graphics.TEXT_JUSTIFY_CENTER);
     }
 

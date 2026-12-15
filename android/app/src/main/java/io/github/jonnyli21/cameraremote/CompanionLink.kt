@@ -18,6 +18,8 @@ import com.garmin.android.connectiq.exception.InvalidStateException
 import com.garmin.android.connectiq.exception.ServiceUnavailableException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +47,13 @@ internal class CompanionLink(
     // The tethered SDK reports incoming messages with an empty application ID.
     private val watchApp = IQApp(if (tethered) "" else WATCH_APP_ID)
     private val handler = Handler(Looper.getMainLooper())
+    private val previewSends = mutableListOf<Job>()
+    val preview = PreviewProbe(handler) {
+        previewSends.forEach(Job::cancel)
+        previewSends.clear()
+    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val expireLink = Runnable { available = false }
     private val pingTimeout = Runnable { finishPing("No pong") }
     private val probe = object : Runnable {
@@ -66,6 +75,7 @@ internal class CompanionLink(
     var result by mutableStateOf("")
         private set
     val canPing: Boolean get() = transportConnected && pending?.manual != true
+    val canSendPreview: Boolean get() = available && !preview.running
 
     fun start() = sdk.initialize(activity, false, this)
 
@@ -79,6 +89,7 @@ internal class CompanionLink(
         handler.removeCallbacks(probe)
         handler.removeCallbacks(expireLink)
         available = false
+        preview.cancel("paused")
         finishPing("")
     }
 
@@ -134,6 +145,12 @@ internal class CompanionLink(
 
     fun ping() = sendPing(manual = true)
 
+    fun sendPreview(trial: PreviewTrial) {
+        val device = target ?: return
+        if (!foreground || !canSendPreview) return
+        preview.start(trial) { payload, report -> previewSends.add(send(device, payload, report)) }
+    }
+
     private fun sendPing(manual: Boolean) {
         val device = target ?: return
         if (!foreground || !canPing) return
@@ -147,7 +164,8 @@ internal class CompanionLink(
     }
 
     private fun onMessage(device: IQDevice, payload: String?) {
-        if (payload == null || payload.length !in (PING.length + 1)..(PING.length + 64)) return
+        if (payload == null || preview.onMessage(payload)) return
+        if (payload.length !in (PING.length + 1)..(PING.length + 64)) return
 
         val id = payload.substring(PING.length)
         when (payload.substring(0, PING.length)) {
@@ -168,16 +186,23 @@ internal class CompanionLink(
         }
     }
 
-    private fun send(device: IQDevice, payload: String) {
-        activity.lifecycleScope.launch {
+    private fun send(device: IQDevice, payload: Any, report: ((String) -> Unit)? = null): Job {
+        val listener = report?.let {
+            ConnectIQ.IQSendMessageListener { _, _, status ->
+                handler.post { it(status.name) }
+            }
+        }
+        return activity.lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    sdk.sendMessage(device, watchApp, payload, null, true)
+                withContext(sendDispatcher) {
+                    sdk.sendMessage(device, watchApp, payload, listener, true)
                 }
             } catch (error: InvalidStateException) {
                 Log.w(TAG, "Connect IQ send failed", error)
+                report?.invoke("SDK_INVALID_STATE")
             } catch (error: ServiceUnavailableException) {
                 Log.w(TAG, "Connect IQ send failed", error)
+                report?.invoke("SDK_UNAVAILABLE")
             }
         }
     }
@@ -209,6 +234,7 @@ internal class CompanionLink(
         available = false
         transportStatus = message
         handler.removeCallbacks(expireLink)
+        preview.cancel("disconnected")
         finishPing("Disconnected")
     }
 

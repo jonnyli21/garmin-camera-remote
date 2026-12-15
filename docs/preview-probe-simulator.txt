@@ -1,0 +1,64 @@
+12-15 17:06:41.285 10191 10191 I CameraRemotePreview: send id=510b3290 trial=BASE64 packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:06:42.293 10191 10191 I CameraRemotePreview: sdk id=510b3290 status=SUCCESS
+12-15 17:06:42.348 10191 10191 I CameraRemotePreview: result id=510b3290 status=rendered phone_elapsed_ms=1061 checksum=63376 decode_ms=0 draw_ms=31 watch_elapsed_ms=31 used_rx_b=13632 used_decoded_b=14368 used_draw_b=12952 app_total_b=781968 graphics=direct
+12-15 17:07:12.279 10191 10191 I CameraRemotePreview: send id=da354e50 trial=NATIVE packed_bytes=512 checksum=63376 header_chars=20 int32_words=128
+12-15 17:07:13.289 10191 10191 I CameraRemotePreview: sdk id=da354e50 status=SUCCESS
+12-15 17:07:13.345 10191 10191 I CameraRemotePreview: result id=da354e50 status=rendered phone_elapsed_ms=1066 checksum=63376 decode_ms=15 draw_ms=31 watch_elapsed_ms=46 used_rx_b=14360 used_decoded_b=15096 used_draw_b=12952 app_total_b=781968 graphics=direct
+12-15 17:07:18.219 10191 10191 I CameraRemotePreview: send id=9b94d780 trial=BITMAP packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:07:19.227 10191 10191 I CameraRemotePreview: sdk id=9b94d780 status=SUCCESS
+12-15 17:07:19.305 10191 10191 I CameraRemotePreview: result id=9b94d780 status=rendered phone_elapsed_ms=1086 checksum=63376 decode_ms=0 draw_ms=47 watch_elapsed_ms=47 used_rx_b=14408 used_decoded_b=15144 used_draw_b=13552 app_total_b=781968 graphics=allocated
+12-15 17:07:23.446 10191 10191 I CameraRemotePreview: send id=0a268be0 trial=BITMAP packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:07:24.449 10191 10191 I CameraRemotePreview: sdk id=0a268be0 status=SUCCESS
+12-15 17:07:24.511 10191 10191 I CameraRemotePreview: result id=0a268be0 status=rendered phone_elapsed_ms=1065 checksum=63376 decode_ms=0 draw_ms=47 watch_elapsed_ms=47 used_rx_b=13784 used_decoded_b=14520 used_draw_b=13096 app_total_b=781968 graphics=reused
+12-15 17:07:27.995 10191 10191 I CameraRemotePreview: send id=b667b440 trial=LARGER packed_bytes=2048 checksum=253504 text_chars=2752 base64_chars=2732
+12-15 17:07:32.000 10191 10191 I CameraRemotePreview: sdk id=b667b440 status=SUCCESS
+12-15 17:07:42.995 10191 10191 I CameraRemotePreview: result id=b667b440 status=timeout phone_elapsed_ms=14999
+12-15 17:09:15.344 10419 10419 I CameraRemotePreview: send id=1214aff0 trial=BURST packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:09:15.347 10419 10419 I CameraRemotePreview: send id=1214aff1 trial=BURST packed_bytes=512 checksum=63240 text_chars=704 base64_chars=684
+12-15 17:09:15.349 10419 10419 I CameraRemotePreview: send id=1214aff2 trial=BURST packed_bytes=512 checksum=63104 text_chars=704 base64_chars=684
+12-15 17:09:15.350 10419 10419 I CameraRemotePreview: send id=1214aff3 trial=BURST packed_bytes=512 checksum=62968 text_chars=704 base64_chars=684
+12-15 17:09:15.352 10419 10419 I CameraRemotePreview: send id=1214aff4 trial=BURST packed_bytes=512 checksum=62832 text_chars=704 base64_chars=684
+12-15 17:09:16.350 10419 10419 I CameraRemotePreview: sdk id=1214aff0 status=SUCCESS
+12-15 17:09:16.406 10419 10419 I CameraRemotePreview: result id=1214aff0 status=rendered phone_elapsed_ms=1061 checksum=63376 decode_ms=16 draw_ms=15 watch_elapsed_ms=31 used_rx_b=13680 used_decoded_b=14416 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:09:17.355 10419 10419 I CameraRemotePreview: sdk id=1214aff1 status=SUCCESS
+12-15 17:09:17.396 10419 10419 I CameraRemotePreview: result id=1214aff1 status=rendered phone_elapsed_ms=2050 checksum=63240 decode_ms=0 draw_ms=15 watch_elapsed_ms=15 used_rx_b=14456 used_decoded_b=15192 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:09:18.358 10419 10419 I CameraRemotePreview: sdk id=1214aff2 status=SUCCESS
+12-15 17:09:18.400 10419 10419 I CameraRemotePreview: result id=1214aff2 status=rendered phone_elapsed_ms=3050 checksum=63104 decode_ms=0 draw_ms=16 watch_elapsed_ms=31 used_rx_b=14456 used_decoded_b=15192 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:09:19.363 10419 10419 I CameraRemotePreview: sdk id=1214aff3 status=SUCCESS
+12-15 17:09:19.398 10419 10419 I CameraRemotePreview: result id=1214aff3 status=rendered phone_elapsed_ms=4046 checksum=62968 decode_ms=0 draw_ms=15 watch_elapsed_ms=15 used_rx_b=14456 used_decoded_b=15192 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:09:20.367 10419 10419 I CameraRemotePreview: sdk id=1214aff4 status=SUCCESS
+12-15 17:09:20.414 10419 10419 I CameraRemotePreview: result id=1214aff4 status=rendered phone_elapsed_ms=5062 checksum=62832 decode_ms=15 draw_ms=16 watch_elapsed_ms=31 used_rx_b=14456 used_decoded_b=15192 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:11:33.900 10732 10732 I CameraRemoteLink: phone rtt_ms=65
+12-15 17:11:38.376 10732 10732 I CameraRemotePreview: send id=de467df0 trial=BASE64 packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:11:39.382 10732 10732 I CameraRemotePreview: sdk id=de467df0 status=SUCCESS
+12-15 17:11:39.422 10732 10732 I CameraRemotePreview: result id=de467df0 status=rendered phone_elapsed_ms=1045 checksum=63376 decode_ms=16 draw_ms=16 watch_elapsed_ms=32 used_rx_b=13680 used_decoded_b=14416 used_draw_b=13000 app_total_b=781968 graphics=direct
+12-15 17:11:44.734 10732 10732 I CameraRemotePreview: send id=c7153830 trial=NATIVE packed_bytes=512 checksum=63376 header_chars=20 int32_words=128
+12-15 17:11:45.740 10732 10732 I CameraRemotePreview: sdk id=c7153830 status=SUCCESS
+12-15 17:11:45.787 10732 10732 I CameraRemotePreview: result id=c7153830 status=rendered phone_elapsed_ms=1052 checksum=63376 decode_ms=15 draw_ms=16 watch_elapsed_ms=31 used_rx_b=14416 used_decoded_b=15152 used_draw_b=13008 app_total_b=781968 graphics=direct
+12-15 17:11:49.238 10732 10732 I CameraRemotePreview: send id=6baaf030 trial=BITMAP packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:11:50.243 10732 10732 I CameraRemotePreview: sdk id=6baaf030 status=SUCCESS
+12-15 17:11:50.293 10732 10732 I CameraRemotePreview: result id=6baaf030 status=rendered phone_elapsed_ms=1056 checksum=63376 decode_ms=15 draw_ms=32 watch_elapsed_ms=47 used_rx_b=14464 used_decoded_b=15200 used_draw_b=13608 app_total_b=781968 graphics=allocated
+12-15 17:11:53.772 10732 10732 I CameraRemotePreview: send id=e365d380 trial=BITMAP packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:11:54.775 10732 10732 I CameraRemotePreview: sdk id=e365d380 status=SUCCESS
+12-15 17:11:54.828 10732 10732 I CameraRemotePreview: result id=e365d380 status=rendered phone_elapsed_ms=1056 checksum=63376 decode_ms=16 draw_ms=31 watch_elapsed_ms=47 used_rx_b=13840 used_decoded_b=14576 used_draw_b=13152 app_total_b=781968 graphics=reused
+12-15 17:11:58.288 10732 10732 I CameraRemotePreview: send id=dfacf510 trial=BURST packed_bytes=512 checksum=63376 text_chars=704 base64_chars=684
+12-15 17:11:58.289 10732 10732 I CameraRemotePreview: send id=dfacf511 trial=BURST packed_bytes=512 checksum=63240 text_chars=704 base64_chars=684
+12-15 17:11:58.290 10732 10732 I CameraRemotePreview: send id=dfacf512 trial=BURST packed_bytes=512 checksum=63104 text_chars=704 base64_chars=684
+12-15 17:11:58.291 10732 10732 I CameraRemotePreview: send id=dfacf513 trial=BURST packed_bytes=512 checksum=62968 text_chars=704 base64_chars=684
+12-15 17:11:58.292 10732 10732 I CameraRemotePreview: send id=dfacf514 trial=BURST packed_bytes=512 checksum=62832 text_chars=704 base64_chars=684
+12-15 17:11:59.294 10732 10732 I CameraRemotePreview: sdk id=dfacf510 status=SUCCESS
+12-15 17:11:59.331 10732 10732 I CameraRemotePreview: result id=dfacf510 status=rendered phone_elapsed_ms=1043 checksum=63376 decode_ms=0 draw_ms=0 watch_elapsed_ms=16 used_rx_b=13840 used_decoded_b=14576 used_draw_b=13152 app_total_b=781968 graphics=direct
+12-15 17:12:00.296 10732 10732 I CameraRemotePreview: sdk id=dfacf511 status=SUCCESS
+12-15 17:12:00.341 10732 10732 I CameraRemotePreview: result id=dfacf511 status=rendered phone_elapsed_ms=2051 checksum=63240 decode_ms=16 draw_ms=15 watch_elapsed_ms=31 used_rx_b=14608 used_decoded_b=15344 used_draw_b=13152 app_total_b=781968 graphics=direct
+12-15 17:12:01.305 10732 10732 I CameraRemotePreview: sdk id=dfacf512 status=SUCCESS
+12-15 17:12:01.350 10732 10732 I CameraRemotePreview: result id=dfacf512 status=rendered phone_elapsed_ms=3059 checksum=63104 decode_ms=16 draw_ms=15 watch_elapsed_ms=31 used_rx_b=14608 used_decoded_b=15344 used_draw_b=13152 app_total_b=781968 graphics=direct
+12-15 17:12:02.307 10732 10732 I CameraRemotePreview: sdk id=dfacf513 status=SUCCESS
+12-15 17:12:02.350 10732 10732 I CameraRemotePreview: result id=dfacf513 status=rendered phone_elapsed_ms=4060 checksum=62968 decode_ms=16 draw_ms=31 watch_elapsed_ms=47 used_rx_b=14608 used_decoded_b=15344 used_draw_b=13152 app_total_b=781968 graphics=direct
+12-15 17:12:03.313 10732 10732 I CameraRemotePreview: sdk id=dfacf514 status=SUCCESS
+12-15 17:12:03.357 10732 10732 I CameraRemotePreview: result id=dfacf514 status=rendered phone_elapsed_ms=5065 checksum=62832 decode_ms=0 draw_ms=16 watch_elapsed_ms=31 used_rx_b=14608 used_decoded_b=15344 used_draw_b=13152 app_total_b=781968 graphics=direct
+12-15 17:12:06.885 10732 10732 I CameraRemotePreview: send id=45f93fc0 trial=LARGER packed_bytes=2048 checksum=253504 text_chars=2752 base64_chars=2732
+12-15 17:12:10.890 10732 10732 I CameraRemotePreview: sdk id=45f93fc0 status=SUCCESS
+12-15 17:12:10.969 10732 10732 I CameraRemotePreview: result id=45f93fc0 status=rendered phone_elapsed_ms=4083 checksum=253504 decode_ms=0 draw_ms=62 watch_elapsed_ms=62 used_rx_b=18704 used_decoded_b=20976 used_draw_b=14688 app_total_b=781968 graphics=direct
+12-15 17:12:19.729 10732 10732 I CameraRemotePreview: send id=0cb73fe0 trial=LARGER packed_bytes=2048 checksum=253504 text_chars=2752 base64_chars=2732
+12-15 17:12:23.734 10732 10732 I CameraRemotePreview: sdk id=0cb73fe0 status=SUCCESS
+12-15 17:12:23.818 10732 10732 I CameraRemotePreview: result id=0cb73fe0 status=rendered phone_elapsed_ms=4089 checksum=253504 decode_ms=15 draw_ms=47 watch_elapsed_ms=62 used_rx_b=20240 used_decoded_b=22512 used_draw_b=14688 app_total_b=781968 graphics=direct
