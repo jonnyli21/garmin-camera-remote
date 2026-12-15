@@ -1,5 +1,11 @@
 /watch/bin/
 /watch/.vscode/
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+/android/**/build/
+/android/**/*.iml
+/android/local.properties
 /.vscode/
 *.der
 *.pem

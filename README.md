@@ -5,6 +5,23 @@ A personal Android camera remote for the Garmin Venu 2.
 - [Implementation and hardware validation plan](docs/implementation-plan.md)
 - [Glossary](GLOSSARY.md)
 
+## Android build and deployment
+
+Install Git for Windows and a JDK (17 or 21). In Android Studio's SDK Manager, install **Android SDK Platform 36**, **Android SDK Build-Tools 35.0.0**, and **Android SDK Platform-Tools**. Start an emulator from Device Manager or plug in the Galaxy S22+ with USB debugging enabled. Unlock the phone and accept the USB debugging prompt.
+
+Open Git Bash in this repository. If Java is outside `PATH`, set `JAVA_HOME` to your JDK. The example uses Android Studio's bundled JDK. The command uses the SDK at `%LOCALAPPDATA%/Android/Sdk` by default. Set `ANDROID_HOME` if yours is elsewhere. If Android Studio created `android/local.properties`, make sure its `sdk.dir` points to the same SDK. Git ignores that file.
+
+```bash
+export JAVA_HOME='/c/Program Files/Android/Android Studio/jbr'
+bash scripts/android-deploy.sh preflight
+bash scripts/android-deploy.sh deploy
+bash scripts/android-deploy.sh smoke
+```
+
+With multiple ready devices, `deploy` and `smoke` list their serials and ask for an explicit target. Pass `--serial SERIAL` to both commands, or set `ANDROID_SERIAL` for the session. For example, `bash scripts/android-deploy.sh deploy --serial emulator-5554` targets that emulator.
+
+The smoke command cold-launches the installed app and reports whether its activity started. Confirm that **Camera Remote** appears on the unlocked target. Repeat deployment and smoke on both the phone and emulator. Run `bash scripts/android-deploy.sh build` to build the APK by itself at `android/app/build/outputs/apk/debug/app-debug.apk`. Run `bash scripts/tests/android-deploy.sh` for the deployment command's automated checks.
+
 ## Venu 2 build and deployment
 
 Install Git for Windows and Java 11 or later. In [Garmin Connect IQ SDK Manager](https://developer.garmin.com/connect-iq/sdk/), activate a Windows SDK and download the **Venu 2** device profile. Generate a developer key using **Monkey C: Generate a Developer Key** in the [Garmin Monkey C extension](https://marketplace.visualstudio.com/items?itemName=garmin.monkey-c). Save the DER file outside this repository and use the same key for subsequent builds.
