@@ -38,7 +38,7 @@ bash scripts/watch-deploy.sh simulator
 
 Set `JAVA_HOME` if Java is outside `PATH`. Set `CIQ_SDK` to an SDK root if you want to override the active SDK. The script accepts Windows paths and Git Bash paths with spaces. Build artifacts go to `watch/bin/`.
 
-In the Venu 2 simulator, check that **Ping phone** and **Link unavailable** appear before you connect the companion. Follow the [companion messaging smoke check](docs/messaging-smoke.md) to test ping/pong and disconnect recovery.
+In the Venu 2 simulator, check that **Link unavailable** appears and **Shutter** is disabled before you connect the companion. Follow the [companion messaging smoke check](docs/messaging-smoke.md) to test the link and the [Remote Shutter validation](docs/remote-shutter.md) to check gallery saves and timing on the physical pair.
 
 The [synthetic Preview Frame probe](docs/preview-probe.md) compares payloads and renderers and gives the offline hardware test steps.
 

@@ -1,4 +1,5 @@
 <resources>
+    <string name="allow_gallery_save">Allow saving to the gallery</string>
     <string name="app_name">Camera Remote</string>
     <string name="viewfinder_title">Phone Viewfinder</string>
     <string name="camera_ready">Camera ready</string>

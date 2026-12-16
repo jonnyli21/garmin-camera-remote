@@ -9,15 +9,16 @@ class CameraRemoteApp extends Application.AppBase {
     }
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
-        var view = new PingView();
-        return [view, new PingInput(view)];
+        var view = new CameraRemoteView();
+        return [view, new CameraRemoteInput(view)];
     }
 }
 
-class PingView extends WatchUi.View {
+class CameraRemoteView extends WatchUi.View {
     private var centerX as Number = 0;
     private var centerY as Number = 0;
     private var radius as Number = 0;
+    private var pingY as Number = 0;
     private var link as CompanionLink = new CompanionLink();
 
     function initialize() {
@@ -28,6 +29,7 @@ class PingView extends WatchUi.View {
         centerX = dc.getWidth() / 2;
         centerY = dc.getHeight() * 10 / 13;
         radius = dc.getWidth() / 7;
+        pingY = dc.getHeight() * 6 / 25;
     }
 
     function onShow() as Void {
@@ -41,47 +43,61 @@ class PingView extends WatchUi.View {
     function onUpdate(dc as Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
-        link.preview.draw(dc, centerX - link.preview.DISPLAY_SIZE / 2, dc.getHeight() / 4);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        var previewY = dc.getHeight() * 3 / 10;
+        link.preview.draw(dc, centerX - link.preview.DISPLAY_SIZE / 2, previewY);
+        var enabled = link.canCapture();
+        dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(centerX, centerY, radius);
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(centerX, centerY, Graphics.FONT_XTINY, "Ping phone",
+        dc.setColor(enabled ? Graphics.COLOR_BLACK : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(centerX, centerY, Graphics.FONT_XTINY, "Shutter",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var status = link.available ? "Link available" : "Link unavailable";
         dc.drawText(centerX, dc.getHeight() / 9, Graphics.FONT_XTINY, status,
             Graphics.TEXT_JUSTIFY_CENTER);
-        dc.drawText(centerX, dc.getHeight() / 4 + link.preview.DISPLAY_SIZE + 4, Graphics.FONT_XTINY,
+        var cameraStatus = "Camera unavailable";
+        if (enabled) {
+            cameraStatus = "Camera ready";
+        } else if (link.available && link.capturePending()) {
+            cameraStatus = "Camera busy";
+        }
+        dc.drawText(centerX, dc.getHeight() / 6, Graphics.FONT_XTINY, cameraStatus,
+            Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(centerX, pingY, Graphics.FONT_XTINY,
+            link.result.length() == 0 ? "Ping phone" : link.result, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(centerX, previewY + link.preview.DISPLAY_SIZE, Graphics.FONT_XTINY,
             link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
-        dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.result,
+        dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
             Graphics.TEXT_JUSTIFY_CENTER);
     }
 
-    function pressPing() as Void {
-        link.ping();
+    function pressShutter() as Void {
+        link.takePhoto();
     }
 
-    function tapPing(x as Number, y as Number) as Void {
+    function tap(x as Number, y as Number) as Void {
         var offsetX = x - centerX;
         var offsetY = y - centerY;
         if (offsetX * offsetX + offsetY * offsetY <= radius * radius) {
-            pressPing();
+            pressShutter();
+        } else if (offsetX.abs() <= radius && y >= pingY && y < pingY + 24) {
+            link.ping();
         }
     }
 }
 
-class PingInput extends WatchUi.InputDelegate {
-    private var view as PingView;
+class CameraRemoteInput extends WatchUi.InputDelegate {
+    private var view as CameraRemoteView;
 
-    function initialize(pingView as PingView) {
+    function initialize(cameraView as CameraRemoteView) {
         InputDelegate.initialize();
-        view = pingView;
+        view = cameraView;
     }
 
     function onTap(event as WatchUi.ClickEvent) as Boolean {
         var coordinates = event.getCoordinates();
-        view.tapPing(coordinates[0], coordinates[1]);
+        view.tap(coordinates[0], coordinates[1]);
         return true;
     }
 
@@ -89,7 +105,7 @@ class PingInput extends WatchUi.InputDelegate {
         if (event.getKey() != WatchUi.KEY_ENTER) {
             return false;
         }
-        view.pressPing();
+        view.pressShutter();
         return true;
     }
 }

@@ -9,8 +9,13 @@ class CompanionLink {
     const PING = "1:ping:";
     const PONG = "1:pong:";
     const ACK = "1:ack:";
+    const TAKE = "1:take:";
+    const STATUS = "1:stat:";
+    const OUTCOME = "1:shot:";
+    const OFFER_LENGTH = 36;
     const TIMEOUT_MS = 5000;
     const LINK_EXPIRY_MS = 8000;
+    const CAPTURE_TIMEOUT_MS = 30000;
 
     private var timer as Timer.Timer = new Timer.Timer();
     private var session as String;
@@ -20,9 +25,14 @@ class CompanionLink {
     private var expectedAck as String? = null;
     private var repliedAt as Number = 0;
     private var lastReceivedAt as Number? = null;
+    private var shutterOffer as String? = null;
+    private var usedOffer as String? = null;
+    private var captureId as String? = null;
+    private var pressedAt as Number = 0;
 
     var available as Boolean = false;
     var result as String = "";
+    var captureResult as String = "";
     var preview as PreviewProbe = new PreviewProbe();
 
     function initialize() {
@@ -41,8 +51,32 @@ class CompanionLink {
         expectedAck = null;
         lastReceivedAt = null;
         available = false;
+        shutterOffer = null;
         result = "";
         preview.reset();
+    }
+
+    function canCapture() as Boolean {
+        var offer = shutterOffer;
+        return available && captureId == null && offer != null && !offer.equals(usedOffer);
+    }
+
+    function capturePending() as Boolean {
+        return captureId != null;
+    }
+
+    function takePhoto() as Void {
+        var offer = shutterOffer;
+        if (offer == null || !canCapture()) {
+            return;
+        }
+        pressedAt = System.getTimer();
+        captureId = offer;
+        usedOffer = offer;
+        captureResult = "Taking photo…";
+        WatchUi.requestUpdate();
+        Communications.transmit(TAKE + offer, null, new Communications.ConnectionListener());
+        System.println("shutter press id=" + offer);
     }
 
     function ping() as Void {
@@ -71,6 +105,12 @@ class CompanionLink {
         var receivedAt = lastReceivedAt;
         if (available && receivedAt != null && now - receivedAt >= LINK_EXPIRY_MS) {
             available = false;
+            shutterOffer = null;
+            WatchUi.requestUpdate();
+        }
+        if (captureId != null && now - pressedAt >= CAPTURE_TIMEOUT_MS &&
+            !captureResult.equals("Check phone")) {
+            captureResult = "Check phone";
             WatchUi.requestUpdate();
         }
     }
@@ -84,6 +124,7 @@ class CompanionLink {
     private function failPing() as Void {
         pendingId = null;
         available = false;
+        shutterOffer = null;
         result = "No pong";
         WatchUi.requestUpdate();
     }
@@ -96,11 +137,7 @@ class CompanionLink {
         if (!(payload instanceof String)) {
             return;
         }
-        if (payload.equals(expectedAck)) {
-            expectedAck = null;
-            if (System.getTimer() - repliedAt < TIMEOUT_MS) {
-                markAvailable();
-            }
+        if (receiveAck(payload) || receiveOutcome(payload)) {
             return;
         }
         if (payload.length() <= PING.length() || payload.length() > PING.length() + 64) {
@@ -127,6 +164,56 @@ class CompanionLink {
             System.println("watch rtt_ms=" + elapsed);
             WatchUi.requestUpdate();
         }
+    }
+
+    private function receiveAck(payload as String) as Boolean {
+        var ack = expectedAck;
+        if (ack == null) {
+            return false;
+        }
+        var offerOffset = ack.length() + 1;
+        var hasStatus = payload.length() > offerOffset &&
+            (ack + ":").equals(payload.substring(0, offerOffset));
+        if (!hasStatus && !payload.equals(ack)) {
+            return false;
+        }
+        expectedAck = null;
+        if (System.getTimer() - repliedAt < TIMEOUT_MS) {
+            markAvailable();
+            shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
+                payload.substring(offerOffset, null) : null;
+            var id = captureId;
+            if (id != null && System.getTimer() - pressedAt >= TIMEOUT_MS) {
+                Communications.transmit(STATUS + id, null, new Communications.ConnectionListener());
+            }
+            WatchUi.requestUpdate();
+        }
+        return true;
+    }
+
+    private function receiveOutcome(payload as String) as Boolean {
+        var id = captureId;
+        if (id == null) {
+            return false;
+        }
+        var prefix = OUTCOME + id + ":";
+        if (payload.length() <= prefix.length() || !prefix.equals(payload.substring(0, prefix.length()))) {
+            return false;
+        }
+        var outcome = payload.substring(prefix.length(), null);
+        if ("saved".equals(outcome)) {
+            captureResult = "Saved";
+            System.println("shutter id=" + id + " press_to_saved_ms=" + (System.getTimer() - pressedAt));
+        } else if ("failed".equals(outcome)) {
+            captureResult = "Failed";
+        } else if ("unknown".equals(outcome)) {
+            captureResult = "Check phone";
+        } else {
+            return true;
+        }
+        captureId = null;
+        WatchUi.requestUpdate();
+        return true;
     }
 
     private function markAvailable() as Void {

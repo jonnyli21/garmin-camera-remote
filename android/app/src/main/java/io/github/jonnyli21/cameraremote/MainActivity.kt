@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -49,17 +50,27 @@ class MainActivity : ComponentActivity() {
     private val cameraPermission = Manifest.permission.CAMERA
     private val preferences by lazy { getPreferences(MODE_PRIVATE) }
     private val permissionRequestedKey = "camera_permission_requested"
+    private val storagePermissionRequestedKey = "storage_permission_requested"
+    private val storagePermission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+    private var canSaveToGallery by mutableStateOf(false)
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        updateCameraAccess()
+    }
+    private val requestStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         updateCameraAccess()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
-        viewfinder = PhoneViewfinder(this)
+        viewfinder = PhoneViewfinder(this) { link.cameraStateChanged() }
         val tethered = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             intent.getBooleanExtra("connectiq_tethered", false)
-        link = CompanionLink(this, tethered)
+        link = CompanionLink(
+            this, tethered,
+            cameraReady = { foreground && viewfinder.ready && canSaveToGallery },
+            capture = viewfinder::capture,
+        )
         link.start()
         setContent {
             MaterialTheme {
@@ -104,8 +115,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (viewfinder.ready) {
+            if (viewfinder.ready && canSaveToGallery) {
                 Text(stringResource(R.string.camera_ready), Modifier.padding(top = 8.dp))
+            }
+            if (viewfinder.ready && !canSaveToGallery) {
+                TextButton(onClick = ::askForStoragePermission) {
+                    Text(stringResource(R.string.allow_gallery_save))
+                }
             }
             TextButton(onClick = { showDiagnostics = true }) {
                 Text(stringResource(R.string.watch_diagnostics))
@@ -157,7 +173,21 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
+    private fun askForStoragePermission() {
+        if (preferences.getBoolean(storagePermissionRequestedKey, false) &&
+            !shouldShowRequestPermissionRationale(storagePermission)
+        ) {
+            openAppSettings()
+            return
+        }
+        preferences.edit().putBoolean(storagePermissionRequestedKey, true).apply()
+        requestStorage.launch(storagePermission)
+    }
+
     private fun updateCameraAccess() {
+        canSaveToGallery = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            checkSelfPermission(storagePermission) == PackageManager.PERMISSION_GRANTED
+        link.cameraStateChanged()
         hasCameraPermission = checkSelfPermission(cameraPermission) == PackageManager.PERMISSION_GRANTED
         canRequestCameraPermission = !preferences.getBoolean(permissionRequestedKey, false) ||
             shouldShowRequestPermissionRationale(cameraPermission)

@@ -26,12 +26,17 @@ import kotlinx.coroutines.withContext
 internal class CompanionLink(
     private val activity: ComponentActivity,
     tethered: Boolean,
+    private val cameraReady: () -> Boolean,
+    private val capture: (String, (Boolean) -> Unit) -> Unit,
 ) : ConnectIQ.ConnectIQListener {
     private companion object {
         const val WATCH_APP_ID = "5801fe3f07ba48b9b69f68e8193fab9d"
         const val PING = "1:ping:"
         const val PONG = "1:pong:"
         const val ACK = "1:ack:"
+        const val TAKE = "1:take:"
+        const val STATUS = "1:stat:"
+        const val OUTCOME = "1:shot:"
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
         const val LINK_EXPIRY_MS = 8_000L
@@ -39,6 +44,11 @@ internal class CompanionLink(
     }
 
     private data class PendingPing(val id: String, val sentAt: Long, val manual: Boolean)
+    private enum class CaptureOutcome(val wireValue: String) {
+        TAKING("taking"), SAVED("saved"), FAILED("failed"), UNKNOWN("unknown"),
+    }
+
+    private data class CompletedCapture(val id: String, val outcome: CaptureOutcome)
 
     private val sdk = ConnectIQ.getInstance(
         activity,
@@ -54,7 +64,10 @@ internal class CompanionLink(
     }
     @OptIn(ExperimentalCoroutinesApi::class)
     private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private val expireLink = Runnable { available = false }
+    private val expireLink = Runnable {
+        available = false
+        shutterOffer = null
+    }
     private val pingTimeout = Runnable { finishPing("No pong") }
     private val probe = object : Runnable {
         override fun run() {
@@ -66,6 +79,9 @@ internal class CompanionLink(
     private var pending by mutableStateOf<PendingPing?>(null)
     private var foreground = false
     private var closed = false
+    private var shutterOffer: String? = null
+    private var activeCapture: String? = null
+    private var completedCapture: CompletedCapture? = null
 
     var transportStatus by mutableStateOf("Connecting to Garmin")
         private set
@@ -86,6 +102,7 @@ internal class CompanionLink(
 
     fun pause() {
         foreground = false
+        shutterOffer = null
         handler.removeCallbacks(probe)
         handler.removeCallbacks(expireLink)
         available = false
@@ -145,6 +162,11 @@ internal class CompanionLink(
 
     fun ping() = sendPing(manual = true)
 
+    fun cameraStateChanged() {
+        if (!cameraReady()) shutterOffer = null
+        if (pending == null) sendPing(manual = false)
+    }
+
     fun sendPreview(trial: PreviewTrial) {
         val device = target ?: return
         if (!foreground || !canSendPreview) return
@@ -165,6 +187,11 @@ internal class CompanionLink(
 
     private fun onMessage(device: IQDevice, payload: String?) {
         if (payload == null || preview.onMessage(payload)) return
+        if (payload.startsWith(TAKE) || payload.startsWith(STATUS)) {
+            val id = payload.substring(TAKE.length)
+            if (id.length == 36) onCaptureMessage(device, id, payload.startsWith(TAKE))
+            return
+        }
         if (payload.length !in (PING.length + 1)..(PING.length + 64)) return
 
         val id = payload.substring(PING.length)
@@ -179,10 +206,45 @@ internal class CompanionLink(
                     return
                 }
                 markAvailable()
-                send(device, ACK + id)
+                // A ready offer is also the ID of the single request it can authorize.
+                if (cameraReady() && activeCapture == null && shutterOffer == null) {
+                    shutterOffer = UUID.randomUUID().toString()
+                }
+                send(device, ACK + id + ":" + (shutterOffer ?: "-"))
                 finishPing("Pong: $elapsed ms")
                 if (ping.manual) Log.i(TAG, "phone rtt_ms=$elapsed")
             }
+        }
+    }
+
+    private fun onCaptureMessage(device: IQDevice, id: String, take: Boolean) {
+        val completed = completedCapture
+        when {
+            id == activeCapture -> sendOutcome(device, id, CaptureOutcome.TAKING)
+            id == completed?.id -> sendOutcome(device, id, completed.outcome)
+            !take -> {
+                if (id == shutterOffer) shutterOffer = null
+                sendOutcome(device, id, CaptureOutcome.UNKNOWN)
+            }
+            !available || id != shutterOffer || activeCapture != null || !cameraReady() ->
+                sendOutcome(device, id, CaptureOutcome.FAILED)
+            else -> {
+                shutterOffer = null
+                activeCapture = id
+                capture(id) { saved ->
+                    val outcome = if (saved) CaptureOutcome.SAVED else CaptureOutcome.FAILED
+                    activeCapture = null
+                    completedCapture = CompletedCapture(id, outcome)
+                    sendOutcome(device, id, outcome)
+                    if (pending == null) sendPing(manual = false)
+                }
+            }
+        }
+    }
+
+    private fun sendOutcome(device: IQDevice, id: String, outcome: CaptureOutcome) {
+        if (!closed && foreground && transportConnected) {
+            send(device, OUTCOME + id + ":" + outcome.wireValue)
         }
     }
 
@@ -232,6 +294,7 @@ internal class CompanionLink(
     private fun transportLost(message: String) {
         transportConnected = false
         available = false
+        shutterOffer = null
         transportStatus = message
         handler.removeCallbacks(expireLink)
         preview.cancel("disconnected")
