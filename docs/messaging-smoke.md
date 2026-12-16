@@ -2,6 +2,8 @@
 
 Both apps use Connect IQ messages in the v1 envelope `1:ping:<id>` / `1:pong:<id>`. The responder echoes the request ID. Each initiator measures elapsed time locally from sending the ping to receiving its matching pong. While visible, Android sends periodic probes over the connected transport and acknowledges each matching reply with `1:ack:<id>`. The watch shows **Link available** after receiving that acknowledgment or a matching pong. It reverts to **Link unavailable** when these responses stop or a manual ping fails.
 
+On Android, open **Watch diagnostics** from the Phone Viewfinder to see the link status and ping controls.
+
 ## Simulator pair
 
 1. Start an Android emulator. Deploy the debug APK to it and start the Venu 2 app in the Connect IQ simulator using the [deployment commands](../README.md).

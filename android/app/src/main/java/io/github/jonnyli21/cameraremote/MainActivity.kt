@@ -1,29 +1,62 @@
 package io.github.jonnyli21.cameraremote
 
+import android.Manifest
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 
 class MainActivity : ComponentActivity() {
     private lateinit var link: CompanionLink
+    private lateinit var viewfinder: PhoneViewfinder
+    private var foreground = false
+    private var hasCameraPermission by mutableStateOf(false)
+    private var canRequestCameraPermission by mutableStateOf(true)
+    private val cameraPermission = Manifest.permission.CAMERA
+    private val preferences by lazy { getPreferences(MODE_PRIVATE) }
+    private val permissionRequestedKey = "camera_permission_requested"
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        updateCameraAccess()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        viewfinder = PhoneViewfinder(this)
         val tethered = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             intent.getBooleanExtra("connectiq_tethered", false)
         link = CompanionLink(this, tethered)
@@ -31,39 +64,119 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
-                        Text(link.transportStatus)
-                        Text(if (link.available) "Link available" else "Link unavailable")
-                        Button(onClick = link::ping, enabled = link.canPing) {
-                            Text("Ping watch")
-                        }
-                        if (link.result.isNotEmpty()) Text(link.result)
-                        for (trial in PreviewTrial.entries) {
-                            Button(onClick = { link.sendPreview(trial) }, enabled = link.canSendPreview) {
-                                Text(trial.label)
-                            }
-                        }
-                        if (link.preview.result.isNotEmpty()) Text(link.preview.result)
-                    }
+                    ViewfinderScreen()
                 }
             }
         }
     }
 
+    @Composable
+    private fun ViewfinderScreen() {
+        var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+        Column(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                stringResource(R.string.viewfinder_title),
+                Modifier.padding(12.dp),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Box(Modifier.weight(1f).fillMaxSize().background(Color.Black)) {
+                val preview = viewfinder.previewView
+                if (preview != null) {
+                    key(preview) {
+                        AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                    }
+                }
+                if (!viewfinder.ready) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CameraMessage()
+                        }
+                    }
+                }
+            }
+            if (viewfinder.ready) {
+                Text(stringResource(R.string.camera_ready), Modifier.padding(top = 8.dp))
+            }
+            TextButton(onClick = { showDiagnostics = true }) {
+                Text(stringResource(R.string.watch_diagnostics))
+            }
+        }
+        if (showDiagnostics) WatchDiagnostics(link, onClose = { showDiagnostics = false })
+    }
+
+    @Composable
+    private fun CameraMessage() {
+        when {
+            !hasCameraPermission -> {
+                val message = if (canRequestCameraPermission) {
+                    R.string.camera_permission_required
+                } else {
+                    R.string.camera_permission_settings
+                }
+                Text(stringResource(message), textAlign = TextAlign.Center)
+                if (canRequestCameraPermission) {
+                    Button(onClick = ::askForCameraPermission) {
+                        Text(stringResource(R.string.allow_camera))
+                    }
+                } else {
+                    Button(onClick = ::openAppSettings) {
+                        Text(stringResource(R.string.app_settings))
+                    }
+                }
+            }
+            viewfinder.state == PhoneViewfinder.State.UNAVAILABLE -> {
+                Text(stringResource(R.string.camera_unavailable))
+                Text(stringResource(R.string.camera_unavailable_detail), textAlign = TextAlign.Center)
+                Button(onClick = {
+                    viewfinder.stop()
+                    updateCameraAccess()
+                }) {
+                    Text(stringResource(R.string.camera_retry))
+                }
+            }
+            else -> Text(stringResource(R.string.camera_starting))
+        }
+    }
+
+    private fun askForCameraPermission() {
+        preferences.edit().putBoolean(permissionRequestedKey, true).apply()
+        requestCamera.launch(cameraPermission)
+    }
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    private fun updateCameraAccess() {
+        hasCameraPermission = checkSelfPermission(cameraPermission) == PackageManager.PERMISSION_GRANTED
+        canRequestCameraPermission = !preferences.getBoolean(permissionRequestedKey, false) ||
+            shouldShowRequestPermissionRationale(cameraPermission)
+        if (foreground && hasCameraPermission) viewfinder.start() else viewfinder.stop()
+    }
+
     override fun onResume() {
         super.onResume()
+        foreground = true
+        updateCameraAccess()
+        if (!hasCameraPermission && !preferences.getBoolean(permissionRequestedKey, false)) {
+            askForCameraPermission()
+        }
         link.resume()
     }
 
     override fun onPause() {
+        foreground = false
+        viewfinder.stop()
         link.pause()
         super.onPause()
     }
@@ -72,4 +185,34 @@ class MainActivity : ComponentActivity() {
         link.close()
         super.onDestroy()
     }
+}
+
+@Composable
+private fun WatchDiagnostics(link: CompanionLink, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.watch_diagnostics)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(link.transportStatus)
+                Text(if (link.available) "Link available" else "Link unavailable")
+                Button(onClick = link::ping, enabled = link.canPing) {
+                    Text("Ping watch")
+                }
+                if (link.result.isNotEmpty()) Text(link.result)
+                for (trial in PreviewTrial.entries) {
+                    Button(onClick = { link.sendPreview(trial) }, enabled = link.canSendPreview) {
+                        Text(trial.label)
+                    }
+                }
+                if (link.preview.result.isNotEmpty()) Text(link.preview.result)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text(stringResource(R.string.close_diagnostics)) }
+        },
+    )
 }

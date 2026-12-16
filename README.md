@@ -20,7 +20,9 @@ bash scripts/android-deploy.sh smoke
 
 With multiple ready devices, `deploy` and `smoke` list their serials and ask for an explicit target. Pass `--serial SERIAL` to both commands, or set `ANDROID_SERIAL` for the session. For example, `bash scripts/android-deploy.sh deploy --serial emulator-5554` targets that emulator.
 
-The smoke command cold-launches the installed app and reports whether its activity started. Confirm that **Camera Remote** appears on the unlocked target. Repeat deployment and smoke on both the phone and emulator. Run `bash scripts/android-deploy.sh build` to build the APK by itself at `android/app/build/outputs/apk/debug/app-debug.apk`. Run `bash scripts/tests/android-deploy.sh` for the deployment command's automated checks.
+The smoke command cold-launches the installed app and reports whether its activity started. Confirm that **Phone Viewfinder** appears on the unlocked target. On first launch, deny camera permission and check that the app explains how to recover. Grant permission and verify that the rear camera view updates as you move the device or the emulator's virtual scene. Check that the viewfinder stays on past the normal display timeout. Press Home and reopen the app, then lock and unlock the device. The preview should resume each time and display **Camera ready** once it is live.
+
+Run `bash scripts/android-deploy.sh build` to build the APK by itself at `android/app/build/outputs/apk/debug/app-debug.apk`. Run `bash scripts/tests/android-deploy.sh` for the deployment command's automated checks.
 
 ## Venu 2 build and deployment
 

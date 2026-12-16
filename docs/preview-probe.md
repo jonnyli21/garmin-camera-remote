@@ -1,5 +1,7 @@
 # Synthetic Preview Frame probe
 
+On Android, open **Watch diagnostics** from the Phone Viewfinder to access the probe controls.
+
 The Android app sends a four-bit grayscale pattern with a 16-step ramp on top, a checkerboard below, and four distinct corner patches. The watch draws it in a 128 × 128 square. The same bytes drive both renderers, with the high nibble representing the left pixel of each pair. The upper-left patch darkens on successive frames in the burst.
 
 | Android control | Image data | What it exercises |

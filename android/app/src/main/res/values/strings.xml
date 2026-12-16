@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">Camera Remote</string>
+    <string name="viewfinder_title">Phone Viewfinder</string>
+    <string name="camera_ready">Camera ready</string>
+    <string name="camera_starting">Starting camera…</string>
+    <string name="camera_unavailable">Camera unavailable</string>
+    <string name="camera_unavailable_detail">Check that Camera access is on and close any other app using the camera, then try again.</string>
+    <string name="camera_retry">Try again</string>
+    <string name="camera_permission_required">Allow camera access to use the Phone Viewfinder.</string>
+    <string name="camera_permission_settings">In App settings, open Permissions and allow Camera access.</string>
+    <string name="allow_camera">Allow camera access</string>
+    <string name="app_settings">Open app settings</string>
+    <string name="watch_diagnostics">Watch diagnostics</string>
+    <string name="close_diagnostics">Close</string>
 </resources>
