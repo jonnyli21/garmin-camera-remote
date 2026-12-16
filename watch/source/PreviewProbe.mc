@@ -51,6 +51,10 @@ class PreviewProbe {
 
     var status as String = "";
 
+    function hasFrame() as Boolean {
+        return pending != null || directFrame != null || showBitmap;
+    }
+
     function reset() as Void {
         pending = null;
         directFrame = null;
@@ -101,21 +105,7 @@ class PreviewProbe {
 
     private function decode(payload as Object?, packedSize as Number) as ByteArray? {
         if (payload instanceof String) {
-            if (payload.length() != HEADER_LENGTH + 4 * ((packedSize + 2) / 3)) {
-                return null;
-            }
-            try {
-                var text = payload.substring(HEADER_LENGTH, null) as String;
-                var bytes = StringUtil.convertEncodedString(text, {
-                    :fromRepresentation => StringUtil.REPRESENTATION_STRING_BASE64,
-                    :toRepresentation => StringUtil.REPRESENTATION_BYTE_ARRAY
-                });
-                if (bytes instanceof ByteArray && bytes.size() == packedSize) {
-                    return bytes;
-                }
-            } catch (error instanceof Lang.Exception) {
-                System.println("preview decode failed: " + error.getErrorMessage());
-            }
+            return decodePreviewPixels(payload, HEADER_LENGTH, packedSize);
         } else if (payload instanceof Array && payload.size() == 1 + packedSize / 4) {
             var bytes = []b;
             for (var index = 0; index < packedSize; index += 4) {
@@ -210,4 +200,22 @@ class PreviewProbe {
         Communications.transmit(REPLY + id + ":" + status + ":" + metrics, null,
             new Communications.ConnectionListener());
     }
+}
+
+function decodePreviewPixels(payload as String, offset as Number, packedSize as Number) as ByteArray? {
+    if (payload.length() != offset + 4 * ((packedSize + 2) / 3)) {
+        return null;
+    }
+    try {
+        var bytes = StringUtil.convertEncodedString(payload.substring(offset, null) as String, {
+            :fromRepresentation => StringUtil.REPRESENTATION_STRING_BASE64,
+            :toRepresentation => StringUtil.REPRESENTATION_BYTE_ARRAY
+        });
+        if (bytes instanceof ByteArray && bytes.size() == packedSize) {
+            return bytes;
+        }
+    } catch (error instanceof Lang.Exception) {
+        System.println("preview decode failed: " + error.getErrorMessage());
+    }
+    return null;
 }

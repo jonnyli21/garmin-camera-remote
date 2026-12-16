@@ -19,6 +19,7 @@ class CameraRemoteView extends WatchUi.View {
     private var centerY as Number = 0;
     private var radius as Number = 0;
     private var pingY as Number = 0;
+    private var previewY as Number = 0;
     private var link as CompanionLink = new CompanionLink();
 
     function initialize() {
@@ -27,9 +28,10 @@ class CameraRemoteView extends WatchUi.View {
 
     function onLayout(dc as Dc) as Void {
         centerX = dc.getWidth() / 2;
-        centerY = dc.getHeight() * 10 / 13;
-        radius = dc.getWidth() / 7;
-        pingY = dc.getHeight() * 6 / 25;
+        centerY = dc.getHeight() * 4 / 5;
+        radius = dc.getWidth() / 8;
+        pingY = dc.getHeight() * 23 / 100;
+        previewY = dc.getHeight() * 3 / 10;
     }
 
     function onShow() as Void {
@@ -43,8 +45,13 @@ class CameraRemoteView extends WatchUi.View {
     function onUpdate(dc as Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
-        var previewY = dc.getHeight() * 3 / 10;
-        link.preview.draw(dc, centerX - link.preview.DISPLAY_SIZE / 2, previewY);
+        var previewSize = link.livePreview.DISPLAY_SIZE;
+        var previewX = centerX - previewSize / 2;
+        var showProbe = link.preview.hasFrame();
+        if (showProbe) {
+            link.preview.draw(dc, previewX, previewY);
+        }
+        var shown = !showProbe && link.livePreview.draw(dc, previewX, previewY);
         var enabled = link.canCapture();
         dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(centerX, centerY, radius);
@@ -66,8 +73,28 @@ class CameraRemoteView extends WatchUi.View {
             Graphics.TEXT_JUSTIFY_CENTER);
         dc.drawText(centerX, pingY, Graphics.FONT_XTINY,
             link.result.length() == 0 ? "Ping phone" : link.result, Graphics.TEXT_JUSTIFY_CENTER);
-        dc.drawText(centerX, previewY + link.preview.DISPLAY_SIZE, Graphics.FONT_XTINY,
-            link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
+        var previewStatus = link.livePreview.status();
+        if (showProbe) {
+            dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
+                link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
+        } else if (shown) {
+            dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
+                previewStatus, Graphics.TEXT_JUSTIFY_CENTER);
+        } else {
+            if (!enabled) {
+                dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            }
+            if (previewStatus.length() == 0) {
+                previewStatus = "Show preview";
+            }
+            dc.drawText(centerX, previewY + previewSize / 2, Graphics.FONT_XTINY,
+                previewStatus, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            if (link.livePreview.unavailable && enabled) {
+                dc.drawText(centerX, previewY + previewSize * 2 / 3, Graphics.FONT_XTINY,
+                    "Tap to retry", Graphics.TEXT_JUSTIFY_CENTER);
+            }
+        }
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
             Graphics.TEXT_JUSTIFY_CENTER);
     }
@@ -83,6 +110,9 @@ class CameraRemoteView extends WatchUi.View {
             pressShutter();
         } else if (offsetX.abs() <= radius && y >= pingY && y < pingY + 24) {
             link.ping();
+        } else if (offsetX.abs() <= link.livePreview.DISPLAY_SIZE &&
+                   y >= previewY && y <= previewY + link.livePreview.DISPLAY_SIZE + 20) {
+            link.requestPreview();
         }
     }
 }

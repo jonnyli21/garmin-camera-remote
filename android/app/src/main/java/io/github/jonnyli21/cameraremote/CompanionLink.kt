@@ -28,6 +28,8 @@ internal class CompanionLink(
     tethered: Boolean,
     private val cameraReady: () -> Boolean,
     private val capture: (String, (Boolean) -> Unit) -> Unit,
+    private val requestPreview: ((LivePreviewFrame?) -> Unit) -> Unit,
+    private val cancelPreview: () -> Unit,
 ) : ConnectIQ.ConnectIQListener {
     private companion object {
         const val WATCH_APP_ID = "5801fe3f07ba48b9b69f68e8193fab9d"
@@ -37,6 +39,10 @@ internal class CompanionLink(
         const val TAKE = "1:take:"
         const val STATUS = "1:stat:"
         const val OUTCOME = "1:shot:"
+        const val PREVIEW_REQUEST = "1:preview:"
+        const val PREVIEW_FRAME = "1:preview-frame:"
+        const val PREVIEW_ERROR = "1:preview-error:"
+        const val PREVIEW_TAG = "CameraRemotePreview"
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
         const val LINK_EXPIRY_MS = 8_000L
@@ -68,7 +74,9 @@ internal class CompanionLink(
     private val expireLink = Runnable {
         available = false
         shutterOffer = null
+        stopLivePreview("link expired")
     }
+    private val previewTimeout = Runnable { stopLivePreview("timeout") }
     private val pingTimeout = Runnable { finishPing("No pong") }
     private val probe = object : Runnable {
         override fun run() {
@@ -83,6 +91,8 @@ internal class CompanionLink(
     private var shutterOffer: String? = null
     private var activeCapture by mutableStateOf<String?>(null)
     private var completedCapture: CompletedCapture? = null
+    private var livePreviewId: String? = null
+    private var livePreviewSend: Job? = null
 
     var transportStatus by mutableStateOf("Connecting to Garmin")
         private set
@@ -92,7 +102,7 @@ internal class CompanionLink(
     var result by mutableStateOf("")
         private set
     val canPing: Boolean get() = transportConnected && pending?.manual != true
-    val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running
+    val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running && livePreviewId == null
 
     fun start() = sdk.initialize(activity, false, this)
 
@@ -108,6 +118,7 @@ internal class CompanionLink(
         handler.removeCallbacks(expireLink)
         available = false
         preview.cancel("paused")
+        stopLivePreview("paused")
         finishPing("")
     }
 
@@ -164,7 +175,10 @@ internal class CompanionLink(
     fun ping() = sendPing(manual = true)
 
     fun cameraStateChanged() {
-        if (!cameraReady()) shutterOffer = null
+        if (!cameraReady()) {
+            shutterOffer = null
+            stopLivePreview("camera unavailable")
+        }
         if (pending == null) sendPing(manual = false)
     }
 
@@ -188,6 +202,13 @@ internal class CompanionLink(
 
     private fun onMessage(device: IQDevice, payload: String?) {
         if (payload == null || preview.onMessage(payload)) return
+        if (payload.startsWith(PREVIEW_REQUEST)) {
+            val id = payload.substring(PREVIEW_REQUEST.length)
+            if (id.length in 1..32 && id.all { it in '0'..'9' || it == '-' }) {
+                sendLivePreview(device, id)
+            }
+            return
+        }
         if (payload.startsWith(TAKE) || payload.startsWith(STATUS)) {
             val id = payload.substring(TAKE.length)
             if (id.length == 36) onCaptureMessage(device, id, payload.startsWith(TAKE))
@@ -218,6 +239,41 @@ internal class CompanionLink(
         }
     }
 
+    private fun sendLivePreview(device: IQDevice, id: String) {
+        if (id == livePreviewId) return
+        if (!canSendPreview || !cameraReady()) {
+            send(device, PREVIEW_ERROR + id)
+            return
+        }
+        livePreviewId = id
+        handler.postDelayed(previewTimeout, TIMEOUT_MS)
+        val started = SystemClock.elapsedRealtime()
+        requestPreview { frame ->
+            if (livePreviewId != id) return@requestPreview
+            val payload = if (frame == null) {
+                PREVIEW_ERROR + id
+            } else {
+                PREVIEW_FRAME + id + ":" + frame.width.toString().padStart(2, '0') +
+                    frame.height.toString().padStart(2, '0') + ":" + frame.encode()
+            }
+            Log.i(PREVIEW_TAG, "live id=$id width=${frame?.width} height=${frame?.height} " +
+                "message_chars=${payload.length} read_ms=${SystemClock.elapsedRealtime() - started}")
+            livePreviewSend = send(device, payload) { status ->
+                if (livePreviewId == id) stopLivePreview("SDK $status")
+            }
+        }
+    }
+
+    private fun stopLivePreview(reason: String) {
+        val id = livePreviewId ?: return
+        livePreviewId = null
+        handler.removeCallbacks(previewTimeout)
+        cancelPreview()
+        livePreviewSend?.cancel()
+        livePreviewSend = null
+        Log.i(PREVIEW_TAG, "live id=$id finished=$reason")
+    }
+
     private fun onCaptureMessage(device: IQDevice, id: String, take: Boolean) {
         val completed = completedCapture
         when {
@@ -233,6 +289,7 @@ internal class CompanionLink(
                 shutterOffer = null
                 activeCapture = id
                 preview.cancel("capture requested")
+                stopLivePreview("capture requested")
                 capture(id) { saved ->
                     val outcome = if (saved) CaptureOutcome.SAVED else CaptureOutcome.FAILED
                     activeCapture = null
@@ -306,6 +363,7 @@ internal class CompanionLink(
         transportStatus = message
         handler.removeCallbacks(expireLink)
         preview.cancel("disconnected")
+        stopLivePreview("disconnected")
         finishPing("Disconnected")
     }
 

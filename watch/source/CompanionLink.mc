@@ -36,6 +36,7 @@ class CompanionLink {
     var result as String = "";
     var captureResult as String = "";
     var preview as PreviewProbe = new PreviewProbe();
+    var livePreview as LivePreview = new LivePreview();
 
     function initialize() {
         session = Time.now().value().toString() + "-" + System.getTimer();
@@ -56,6 +57,7 @@ class CompanionLink {
         shutterOffer = null;
         result = "";
         preview.reset();
+        livePreview.reset();
     }
 
     function canCapture() as Boolean {
@@ -78,9 +80,18 @@ class CompanionLink {
         captureTimedOut = false;
         usedOffer = offer;
         captureResult = "Taking photo…";
+        livePreview.invalidate("capture_requested");
         WatchUi.requestUpdate();
         Communications.transmit(TAKE + offer, null, new Communications.ConnectionListener());
         System.println("shutter press id=" + offer);
+    }
+
+    function requestPreview() as Void {
+        if (canCapture()) {
+            preview.reset();
+            sequence += 1;
+            livePreview.request(session + "-" + sequence);
+        }
     }
 
     function ping() as Void {
@@ -103,6 +114,7 @@ class CompanionLink {
 
     function checkLink() as Void {
         var now = System.getTimer();
+        livePreview.check(now);
         if (pendingId != null && now - sentAt >= TIMEOUT_MS) {
             failPing();
         }
@@ -110,10 +122,12 @@ class CompanionLink {
         if (available && receivedAt != null && now - receivedAt >= LINK_EXPIRY_MS) {
             available = false;
             shutterOffer = null;
+            livePreview.invalidate("link_expired");
             WatchUi.requestUpdate();
         }
         if (shutterOffer != null && now - offerReportedAt >= LINK_EXPIRY_MS) {
             shutterOffer = null;
+            livePreview.invalidate("camera_unavailable");
             WatchUi.requestUpdate();
         }
         if (captureId != null && !captureTimedOut && now - pressedAt >= CAPTURE_TIMEOUT_MS) {
@@ -133,6 +147,7 @@ class CompanionLink {
         pendingId = null;
         available = false;
         shutterOffer = null;
+        livePreview.invalidate("ping_failed");
         result = "No pong";
         WatchUi.requestUpdate();
     }
@@ -145,7 +160,7 @@ class CompanionLink {
         if (!(payload instanceof String)) {
             return;
         }
-        if (receiveAck(payload) || receiveOutcome(payload)) {
+        if (livePreview.receive(payload) || receiveAck(payload) || receiveOutcome(payload)) {
             return;
         }
         if (payload.length() <= PING.length() || payload.length() > PING.length() + 64) {
@@ -191,6 +206,9 @@ class CompanionLink {
             shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
                 payload.substring(offerOffset, null) : null;
             offerReportedAt = System.getTimer();
+            if (shutterOffer == null) {
+                livePreview.invalidate("camera_unavailable");
+            }
             var id = captureId;
             if (id != null && System.getTimer() - pressedAt >= TIMEOUT_MS) {
                 Communications.transmit(STATUS + id, null, new Communications.ConnectionListener());

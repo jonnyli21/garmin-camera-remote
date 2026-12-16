@@ -7,13 +7,18 @@ import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -21,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import java.util.concurrent.ExecutionException
@@ -43,6 +49,11 @@ internal class PhoneViewfinder(
     private var provider: ProcessCameraProvider? = null
     private var previewUseCase: Preview? = null
     private var imageCapture: ImageCapture? = null
+    private var analysis: ImageAnalysis? = null
+    private var analysisEnabled = true
+    private var cameraInfo: CameraInfo? = null
+    private var previewRotation = 0
+    private var previewRequested: ((LivePreviewFrame?) -> Unit)? = null
     private var cameraState: LiveData<CameraState>? = null
     private val cameraObserver = Observer<CameraState> { updateState() }
     private val streamObserver = Observer<PreviewView.StreamState> { updateState() }
@@ -55,6 +66,11 @@ internal class PhoneViewfinder(
         }
         previewView = view
         publishState(State.STARTING)
+        view.doOnLayout { bindCamera(view) }
+    }
+
+    private fun bindCamera(view: PreviewView) {
+        if (previewView !== view) return
         val future = ProcessCameraProvider.getInstance(activity)
         future.addListener({
             // Permission dialogs, Home and lock can interrupt camera initialization.
@@ -62,6 +78,7 @@ internal class PhoneViewfinder(
             try {
                 val cameraProvider = future.get()
                 provider = cameraProvider
+                val rotation = checkNotNull(view.display).rotation
                 val useCase = Preview.Builder().build()
                 useCase.setSurfaceProvider(view.surfaceProvider)
                 previewUseCase = useCase
@@ -75,12 +92,53 @@ internal class PhoneViewfinder(
                     )
                     .build()
                 imageCapture = still
-                val camera = cameraProvider.bindToLifecycle(
-                    activity, CameraSelector.DEFAULT_BACK_CAMERA, useCase, still,
+                val analyzer = if (analysisEnabled) {
+                    ImageAnalysis.Builder()
+                        .setTargetRotation(rotation)
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                } else null
+                analysis = analyzer
+                analyzer?.setAnalyzer(ContextCompat.getMainExecutor(activity)) { image ->
+                    val callback = previewRequested?.takeIf {
+                        analysis === analyzer && image.imageInfo.rotationDegrees == previewRotation
+                    }
+                    val frame = try {
+                        if (callback == null) null else LivePreviewFrame.from(image)
+                    } catch (error: RuntimeException) {
+                        Log.w("CameraRemotePreview", "Could not read the camera frame", error)
+                        null
+                    } finally {
+                        image.close()
+                    }
+                    if (callback != null) {
+                        previewRequested = null
+                        callback(frame)
+                    }
+                }
+                // Frame the rear camera at 4:3 in landscape and 3:4 in portrait.
+                val ratio = if (view.width >= view.height) Rational(4, 3) else Rational(3, 4)
+                val viewport = ViewPort.Builder(ratio, rotation).build()
+                fun bind(analysisUseCase: ImageAnalysis?) = cameraProvider.bindToLifecycle(
+                    activity, CameraSelector.DEFAULT_BACK_CAMERA,
+                    UseCaseGroup.Builder().setViewPort(viewport).addUseCase(useCase).addUseCase(still)
+                        .apply { analysisUseCase?.let { addUseCase(it) } }.build(),
                 )
+                val camera = try {
+                    bind(analyzer)
+                } catch (error: IllegalArgumentException) {
+                    if (analyzer == null) throw error
+                    Log.w("CameraRemotePreview", "Camera analysis unavailable, keeping the Remote Shutter", error)
+                    analyzer.clearAnalyzer()
+                    cameraProvider.unbind(useCase, still, analyzer)
+                    analysis = null
+                    analysisEnabled = false
+                    bind(null)
+                }
+                cameraInfo = camera.cameraInfo
                 cameraState = camera.cameraInfo.cameraState
-                cameraState?.observe(activity, cameraObserver)
                 view.previewStreamState.observe(activity, streamObserver)
+                cameraState?.observe(activity, cameraObserver)
             } catch (error: ExecutionException) {
                 reportFailure(error)
             } catch (error: RuntimeException) {
@@ -95,10 +153,31 @@ internal class PhoneViewfinder(
         cameraState?.removeObserver(cameraObserver)
         previewView = null
         cameraState = null
-        provider?.unbind(*listOfNotNull(previewUseCase, imageCapture).toTypedArray())
+        cameraInfo = null
+        previewRequested = null
+        analysis?.clearAnalyzer()
+        provider?.unbind(*listOfNotNull(previewUseCase, imageCapture, analysis).toTypedArray())
         previewUseCase = null
         imageCapture = null
+        analysis = null
         provider = null
+    }
+
+    fun requestPreview(onFrame: (LivePreviewFrame?) -> Unit) {
+        val analyzer = analysis
+        val display = previewView?.display
+        val info = cameraInfo
+        if (!ready || analyzer == null || display == null || info == null) {
+            onFrame(null)
+            return
+        }
+        previewRotation = info.getSensorRotationDegrees(display.rotation)
+        analyzer.targetRotation = display.rotation
+        previewRequested = onFrame
+    }
+
+    fun cancelPreview() {
+        previewRequested = null
     }
 
     fun capture(id: String, onFinished: (Boolean) -> Unit) {
@@ -159,6 +238,14 @@ internal class PhoneViewfinder(
 
     private fun updateState() {
         val camera = cameraState?.value
+        if (analysis != null && camera?.error?.code == CameraState.ERROR_STREAM_CONFIG) {
+            Log.w("CameraRemotePreview", "Camera stream configuration failed, keeping the Remote Shutter",
+                camera.error?.cause)
+            analysisEnabled = false
+            stop()
+            start()
+            return
+        }
         val streaming = previewView?.previewStreamState?.value == PreviewView.StreamState.STREAMING
         publishState(when {
             camera?.error != null -> State.UNAVAILABLE

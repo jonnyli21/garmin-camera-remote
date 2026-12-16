@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
             this, tethered,
             cameraReady = { foreground && viewfinder.ready && canSaveToGallery },
             capture = viewfinder::capture,
+            requestPreview = viewfinder::requestPreview,
+            cancelPreview = viewfinder::cancelPreview,
         )
         link.start()
         setContent {
