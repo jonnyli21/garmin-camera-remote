@@ -26,9 +26,11 @@ class CompanionLink {
     private var repliedAt as Number = 0;
     private var lastReceivedAt as Number? = null;
     private var shutterOffer as String? = null;
+    private var offerReportedAt as Number = 0;
     private var usedOffer as String? = null;
     private var captureId as String? = null;
     private var pressedAt as Number = 0;
+    private var captureTimedOut as Boolean = false;
 
     var available as Boolean = false;
     var result as String = "";
@@ -58,7 +60,8 @@ class CompanionLink {
 
     function canCapture() as Boolean {
         var offer = shutterOffer;
-        return available && captureId == null && offer != null && !offer.equals(usedOffer);
+        return available && captureId == null && offer != null && !offer.equals(usedOffer) &&
+            System.getTimer() - offerReportedAt < LINK_EXPIRY_MS;
     }
 
     function capturePending() as Boolean {
@@ -72,6 +75,7 @@ class CompanionLink {
         }
         pressedAt = System.getTimer();
         captureId = offer;
+        captureTimedOut = false;
         usedOffer = offer;
         captureResult = "Taking photo…";
         WatchUi.requestUpdate();
@@ -108,8 +112,12 @@ class CompanionLink {
             shutterOffer = null;
             WatchUi.requestUpdate();
         }
-        if (captureId != null && now - pressedAt >= CAPTURE_TIMEOUT_MS &&
-            !captureResult.equals("Check phone")) {
+        if (shutterOffer != null && now - offerReportedAt >= LINK_EXPIRY_MS) {
+            shutterOffer = null;
+            WatchUi.requestUpdate();
+        }
+        if (captureId != null && !captureTimedOut && now - pressedAt >= CAPTURE_TIMEOUT_MS) {
+            captureTimedOut = true;
             captureResult = "Check phone";
             WatchUi.requestUpdate();
         }
@@ -182,6 +190,7 @@ class CompanionLink {
             markAvailable();
             shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
                 payload.substring(offerOffset, null) : null;
+            offerReportedAt = System.getTimer();
             var id = captureId;
             if (id != null && System.getTimer() - pressedAt >= TIMEOUT_MS) {
                 Communications.transmit(STATUS + id, null, new Communications.ConnectionListener());

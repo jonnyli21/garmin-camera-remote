@@ -80,7 +80,7 @@ internal class CompanionLink(
     private var foreground = false
     private var closed = false
     private var shutterOffer: String? = null
-    private var activeCapture: String? = null
+    private var activeCapture by mutableStateOf<String?>(null)
     private var completedCapture: CompletedCapture? = null
 
     var transportStatus by mutableStateOf("Connecting to Garmin")
@@ -91,7 +91,7 @@ internal class CompanionLink(
     var result by mutableStateOf("")
         private set
     val canPing: Boolean get() = transportConnected && pending?.manual != true
-    val canSendPreview: Boolean get() = available && !preview.running
+    val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running
 
     fun start() = sdk.initialize(activity, false, this)
 
@@ -231,6 +231,7 @@ internal class CompanionLink(
             else -> {
                 shutterOffer = null
                 activeCapture = id
+                preview.cancel("capture requested")
                 capture(id) { saved ->
                     val outcome = if (saved) CaptureOutcome.SAVED else CaptureOutcome.FAILED
                     activeCapture = null
