@@ -40,6 +40,7 @@ internal class CompanionLink(
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
         const val LINK_EXPIRY_MS = 8_000L
+        const val CONFIRMATION_RETRY_MS = 500L
         const val TAG = "CameraRemoteLink"
     }
 
@@ -237,6 +238,12 @@ internal class CompanionLink(
                     activeCapture = null
                     completedCapture = CompletedCapture(id, outcome)
                     sendOutcome(device, id, outcome)
+                    // Repeat the cached result once so a missed message need not wait for a status query.
+                    handler.postDelayed({
+                        if (completedCapture?.id == id && activeCapture == null) {
+                            sendOutcome(device, id, outcome)
+                        }
+                    }, CONFIRMATION_RETRY_MS)
                     if (pending == null) sendPing(manual = false)
                 }
             }
