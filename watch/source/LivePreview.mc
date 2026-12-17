@@ -54,8 +54,16 @@ class LivePreview {
         return frame == null ? "" : "Tap to refresh";
     }
 
+    function hasFrame() as Boolean {
+        return frame != null;
+    }
+
+    function canRequest() as Boolean {
+        return pendingId == null && receivedId == null;
+    }
+
     function request(id as String) as Void {
-        if (pendingId != null || receivedId != null) {
+        if (!canRequest()) {
             return;
         }
         pendingId = id;
