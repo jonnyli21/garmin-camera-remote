@@ -53,10 +53,12 @@ internal class PhoneViewfinder(
     private var analysisEnabled = true
     private var cameraInfo: CameraInfo? = null
     private var previewRotation = 0
-    private var previewRequested: ((LivePreviewFrame?) -> Unit)? = null
+    private var previewRequested: PreviewRequest? = null
     private var cameraState: LiveData<CameraState>? = null
     private val cameraObserver = Observer<CameraState> { updateState() }
     private val streamObserver = Observer<PreviewView.StreamState> { updateState() }
+
+    private data class PreviewRequest(val edge: Int, val complete: (LivePreviewFrame?) -> Unit)
 
     fun start() {
         if (previewView != null) return
@@ -100,20 +102,20 @@ internal class PhoneViewfinder(
                 } else null
                 analysis = analyzer
                 analyzer?.setAnalyzer(ContextCompat.getMainExecutor(activity)) { image ->
-                    val callback = previewRequested?.takeIf {
+                    val request = previewRequested?.takeIf {
                         analysis === analyzer && image.imageInfo.rotationDegrees == previewRotation
                     }
                     val frame = try {
-                        if (callback == null) null else LivePreviewFrame.from(image)
+                        if (request == null) null else LivePreviewFrame.from(image, request.edge)
                     } catch (error: RuntimeException) {
                         Log.w("CameraRemotePreview", "Could not read the camera frame", error)
                         null
                     } finally {
                         image.close()
                     }
-                    if (callback != null) {
+                    if (request != null) {
                         previewRequested = null
-                        callback(frame)
+                        request.complete(frame)
                     }
                 }
                 // Frame the rear camera at 4:3 in landscape and 3:4 in portrait.
@@ -163,7 +165,7 @@ internal class PhoneViewfinder(
         provider = null
     }
 
-    fun requestPreview(onFrame: (LivePreviewFrame?) -> Unit) {
+    fun requestPreview(edge: Int, onFrame: (LivePreviewFrame?) -> Unit) {
         val analyzer = analysis
         val display = previewView?.display
         val info = cameraInfo
@@ -173,7 +175,7 @@ internal class PhoneViewfinder(
         }
         previewRotation = info.getSensorRotationDegrees(display.rotation)
         analyzer.targetRotation = display.rotation
-        previewRequested = onFrame
+        previewRequested = PreviewRequest(edge, onFrame)
     }
 
     fun cancelPreview() {

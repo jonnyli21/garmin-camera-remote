@@ -30,7 +30,7 @@ internal class CompanionLink(
     tethered: Boolean,
     private val cameraReady: () -> Boolean,
     private val capture: (String, (Boolean) -> Unit) -> Unit,
-    private val requestPreview: ((LivePreviewFrame?) -> Unit) -> Unit,
+    private val requestPreview: (Int, (LivePreviewFrame?) -> Unit) -> Unit,
     private val cancelPreview: () -> Unit,
 ) : ConnectIQ.ConnectIQListener {
     private companion object {
@@ -42,6 +42,7 @@ internal class CompanionLink(
         const val STATUS = "1:stat:"
         const val OUTCOME = "1:shot:"
         const val PREVIEW_REQUEST = "1:preview:"
+        const val SMALL_PREVIEW_REQUEST = "1:preview-small:"
         const val PREVIEW_FRAME = "1:preview-frame:"
         const val PREVIEW_ERROR = "1:preview-error:"
         const val PREVIEW_TAG = "CameraRemotePreview"
@@ -213,10 +214,16 @@ internal class CompanionLink(
 
     private fun onMessage(device: IQDevice, payload: String?) {
         if (payload == null || preview.onMessage(payload)) return
-        if (payload.startsWith(PREVIEW_REQUEST)) {
-            val id = payload.substring(PREVIEW_REQUEST.length)
+        val previewRequest = when {
+            payload.startsWith(PREVIEW_REQUEST) -> PREVIEW_REQUEST
+            payload.startsWith(SMALL_PREVIEW_REQUEST) -> SMALL_PREVIEW_REQUEST
+            else -> null
+        }
+        if (previewRequest != null) {
+            val id = payload.substring(previewRequest.length)
             if (id.length in 1..32 && id.all { it in '0'..'9' || it == '-' }) {
-                sendLivePreview(device, id)
+                val edge = if (previewRequest == PREVIEW_REQUEST) 64 else 32
+                sendLivePreview(device, id, edge)
             }
             return
         }
@@ -250,12 +257,12 @@ internal class CompanionLink(
         }
     }
 
-    private fun sendLivePreview(device: IQDevice, id: String) {
+    private fun sendLivePreview(device: IQDevice, id: String, edge: Int) {
         if (previewDeliveryPaused || !canSendPreview || !cameraReady()) return
         livePreviewId = id
         handler.postDelayed(previewTimeout, TIMEOUT_MS)
         val started = SystemClock.elapsedRealtime()
-        requestPreview { frame ->
+        requestPreview(edge) { frame ->
             if (livePreviewId != id) return@requestPreview
             val payload = if (frame == null) {
                 PREVIEW_ERROR + id
@@ -263,7 +270,7 @@ internal class CompanionLink(
                 PREVIEW_FRAME + id + ":" + frame.width.toString().padStart(2, '0') +
                     frame.height.toString().padStart(2, '0') + ":" + frame.encode()
             }
-            Log.i(PREVIEW_TAG, "live id=$id width=${frame?.width} height=${frame?.height} " +
+            Log.i(PREVIEW_TAG, "live id=$id edge=$edge width=${frame?.width} height=${frame?.height} " +
                 "message_chars=${payload.length} read_ms=${SystemClock.elapsedRealtime() - started}")
             livePreviewSend = send(device, payload, control = false) { status ->
                 if (livePreviewId == id) stopLivePreview("SDK $status")

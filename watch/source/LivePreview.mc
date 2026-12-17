@@ -18,8 +18,10 @@ class LivePreviewFrame {
 
 class LivePreview {
     const DISPLAY_SIZE = 128;
-    private const MAX_EDGE = 64;
+    private const STANDARD_EDGE = 64;
+    private const SMALL_EDGE = 32;
     private const REQUEST = "1:preview:";
+    private const SMALL_REQUEST = "1:preview-small:";
     private const FRAME = "1:preview-frame:";
     private const ERROR = "1:preview-error:";
     private const REQUEST_TIMEOUT_MS = 8000;
@@ -33,6 +35,7 @@ class LivePreview {
     private var lastFrameAt as Number = 0;
     private var frame as LivePreviewFrame? = null;
     private var receivedId as String? = null;
+    private var requestEdge as Number = STANDARD_EDGE;
     private var unavailable as Boolean = false;
     var active as Boolean = false;
     private var stale as Boolean = false;
@@ -42,6 +45,7 @@ class LivePreview {
         nextRequestAt = null;
         frame = null;
         receivedId = null;
+        requestEdge = STANDARD_EDGE;
         unavailable = false;
         active = false;
         stale = false;
@@ -87,7 +91,8 @@ class LivePreview {
         pendingId = id;
         requestedAt = System.getTimer();
         nextRequestAt = requestedAt + REFRESH_MS;
-        Communications.transmit(REQUEST + id, null, new LivePreviewListener(self, id));
+        var prefix = requestEdge == STANDARD_EDGE ? REQUEST : SMALL_REQUEST;
+        Communications.transmit(prefix + id, null, new LivePreviewListener(self, id));
     }
 
     function check(now as Number) as Void {
@@ -100,6 +105,9 @@ class LivePreview {
     }
 
     function invalidate(reason as String) as Void {
+        if (pendingId != null && System.getTimer() - requestedAt >= STALE_AFTER_MS) {
+            useSmallFrames(reason);
+        }
         if (active && frame == null && !unavailable) {
             fail(reason);
         } else {
@@ -126,12 +134,22 @@ class LivePreview {
     }
 
     private function fail(reason as String) as Void {
+        if (reason.equals("timeout") || reason.equals("send_failed")) {
+            useSmallFrames(reason);
+        }
         cancelPending(reason);
         if (frame == null) {
             unavailable = true;
         }
         markStale();
         WatchUi.requestUpdate();
+    }
+
+    private function useSmallFrames(reason as String) as Void {
+        if (requestEdge == STANDARD_EDGE) {
+            requestEdge = SMALL_EDGE;
+            System.println("live preview edge=" + requestEdge + " reason=" + reason);
+        }
     }
 
     function sendFailed(id as String) as Void {
@@ -154,7 +172,9 @@ class LivePreview {
         if (payload.length() <= offset || !prefix.equals(payload.substring(0, offset))) {
             return false;
         }
-        if (System.getTimer() - requestedAt >= REQUEST_TIMEOUT_MS) {
+        var now = System.getTimer();
+        var elapsed = now - requestedAt;
+        if (elapsed >= REQUEST_TIMEOUT_MS) {
             fail("timeout");
             return true;
         }
@@ -165,8 +185,8 @@ class LivePreview {
         var frameWidth = (payload.substring(offset, offset + 2) as String).toNumber();
         var frameHeight = (payload.substring(offset + 2, offset + 4) as String).toNumber();
         if (frameWidth == null || frameHeight == null || frameWidth < 1 || frameHeight < 1 ||
-            frameWidth > MAX_EDGE || frameHeight > MAX_EDGE ||
-            (frameWidth != MAX_EDGE && frameHeight != MAX_EDGE)) {
+            frameWidth > requestEdge || frameHeight > requestEdge ||
+            (frameWidth != requestEdge && frameHeight != requestEdge)) {
             fail("invalid");
             return true;
         }
@@ -176,11 +196,14 @@ class LivePreview {
             return true;
         }
         frame = new LivePreviewFrame(frameWidth, frameHeight, bytes);
-        lastFrameAt = System.getTimer();
+        lastFrameAt = now;
         receivedId = id;
         pendingId = null;
         stale = false;
         unavailable = false;
+        if (elapsed >= STALE_AFTER_MS) {
+            useSmallFrames("slow_frame");
+        }
         WatchUi.requestUpdate();
         return true;
     }
@@ -192,7 +215,8 @@ class LivePreview {
         }
         var id = receivedId;
         var started = System.getTimer();
-        var scale = DISPLAY_SIZE / MAX_EDGE;
+        var edge = image.width > image.height ? image.width : image.height;
+        var scale = DISPLAY_SIZE / edge;
         var left = x + (DISPLAY_SIZE - image.width * scale) / 2;
         var top = y + (DISPLAY_SIZE - image.height * scale) / 2;
         var index = 0;

@@ -12,16 +12,14 @@ internal class LivePreviewFrame private constructor(
     fun encode(): String = Base64.encodeToString(pixels, Base64.NO_WRAP)
 
     companion object {
-        private const val MAX_EDGE = 64
-
-        fun from(image: ImageProxy): LivePreviewFrame {
+        fun from(image: ImageProxy, edge: Int): LivePreviewFrame {
             val crop = image.cropRect
             val rotation = image.imageInfo.rotationDegrees
             val sideways = rotation == 90 || rotation == 270
             val sourceWidth = if (sideways) crop.height() else crop.width()
             val sourceHeight = if (sideways) crop.width() else crop.height()
-            require(minOf(sourceWidth, sourceHeight) > 0 && maxOf(sourceWidth, sourceHeight) >= MAX_EDGE)
-            val scale = MAX_EDGE.toDouble() / maxOf(sourceWidth, sourceHeight)
+            require(minOf(sourceWidth, sourceHeight) > 0 && maxOf(sourceWidth, sourceHeight) >= edge)
+            val scale = edge.toDouble() / maxOf(sourceWidth, sourceHeight)
             val width = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
             val height = (sourceHeight * scale).roundToInt().coerceAtLeast(1)
             val plane = image.planes[0]
