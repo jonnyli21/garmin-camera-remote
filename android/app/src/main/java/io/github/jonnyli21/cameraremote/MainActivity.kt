@@ -235,6 +235,9 @@ private fun WatchDiagnostics(link: CompanionLink, onClose: () -> Unit) {
                     Text("Ping watch")
                 }
                 if (link.result.isNotEmpty()) Text(link.result)
+                TextButton(onClick = link::togglePreviewDelivery) {
+                    Text(if (link.previewDeliveryPaused) "Resume preview delivery" else "Pause preview delivery")
+                }
                 for (trial in PreviewTrial.entries) {
                     Button(onClick = { link.sendPreview(trial) }, enabled = link.canSendPreview) {
                         Text(trial.label)

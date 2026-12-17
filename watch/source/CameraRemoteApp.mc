@@ -83,11 +83,8 @@ class CameraRemoteView extends WatchUi.View {
         } else if (shown) {
             dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
                 previewStatus, Graphics.TEXT_JUSTIFY_CENTER);
-        } else if (link.livePreview.canRequest()) {
-            drawPreviewButton(dc, enabled);
         } else {
-            dc.drawText(centerX, previewY + previewSize / 2, Graphics.FONT_XTINY,
-                previewStatus, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            drawPreviewButton(dc, enabled || link.livePreview.active);
         }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
@@ -96,21 +93,21 @@ class CameraRemoteView extends WatchUi.View {
 
     private function previewButtonTop() as Number {
         var top = previewY + (link.livePreview.DISPLAY_SIZE - PREVIEW_BUTTON_HEIGHT) / 2;
-        return link.livePreview.unavailable ? top + 16 : top;
+        return link.livePreview.active ? top + 16 : top;
     }
 
     private function drawPreviewButton(dc as Graphics.Dc, enabled as Boolean) as Void {
         var top = previewButtonTop();
-        if (link.livePreview.unavailable) {
+        if (link.livePreview.active) {
             dc.drawText(centerX, top - dc.getFontHeight(Graphics.FONT_XTINY) - 4,
-                Graphics.FONT_XTINY, "Preview unavailable", Graphics.TEXT_JUSTIFY_CENTER);
+                Graphics.FONT_XTINY, link.livePreview.status(), Graphics.TEXT_JUSTIFY_CENTER);
         }
         dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(centerX - PREVIEW_BUTTON_WIDTH / 2, top,
             PREVIEW_BUTTON_WIDTH, PREVIEW_BUTTON_HEIGHT, PREVIEW_BUTTON_HEIGHT / 2);
         dc.setColor(enabled ? Graphics.COLOR_BLACK : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawText(centerX, top + PREVIEW_BUTTON_HEIGHT / 2, Graphics.FONT_XTINY,
-            link.livePreview.unavailable ? "Retry preview" : "Show preview",
+            link.livePreview.active ? "Pause preview" : "Show preview",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
@@ -125,8 +122,8 @@ class CameraRemoteView extends WatchUi.View {
             pressShutter();
         } else if (offsetX.abs() <= radius && y >= pingY && y < pingY + 24) {
             link.ping();
-        } else if (link.canCapture() && hitsPreview(offsetX.abs(), y)) {
-            link.requestPreview();
+        } else if (hitsPreview(offsetX.abs(), y)) {
+            link.togglePreview();
         }
     }
 
@@ -136,7 +133,7 @@ class CameraRemoteView extends WatchUi.View {
             return distanceX <= previewSize && y >= previewY && y <= previewY + previewSize + 20;
         }
         var top = previewButtonTop();
-        return link.livePreview.canRequest() && distanceX <= PREVIEW_BUTTON_WIDTH / 2 &&
+        return distanceX <= PREVIEW_BUTTON_WIDTH / 2 &&
             y >= top && y < top + PREVIEW_BUTTON_HEIGHT;
     }
 }

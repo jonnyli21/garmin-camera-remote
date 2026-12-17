@@ -18,88 +18,125 @@ class LivePreviewFrame {
 
 class LivePreview {
     const DISPLAY_SIZE = 128;
-    private const MAX_EDGE = 32;
+    private const MAX_EDGE = 64;
     private const REQUEST = "1:preview:";
     private const FRAME = "1:preview-frame:";
     private const ERROR = "1:preview-error:";
     private const REQUEST_TIMEOUT_MS = 8000;
-    private const STALE_AFTER_MS = 10000;
+    private const REFRESH_MS = 2000;
+    private const RETRY_MS = 3000;
+    private const STALE_AFTER_MS = 6000;
 
     private var pendingId as String? = null;
     private var requestedAt as Number = 0;
+    private var nextRequestAt as Number? = null;
     private var lastFrameAt as Number = 0;
     private var frame as LivePreviewFrame? = null;
     private var receivedId as String? = null;
-    var unavailable as Boolean = false;
+    private var unavailable as Boolean = false;
+    var active as Boolean = false;
     private var stale as Boolean = false;
 
     function reset() as Void {
         pendingId = null;
+        nextRequestAt = null;
         frame = null;
         receivedId = null;
         unavailable = false;
+        active = false;
         stale = false;
     }
 
     function status() as String {
-        if (pendingId != null) {
-            return stale ? "Stale · Refreshing" : "Loading preview";
-        }
         if (stale) {
-            return unavailable ? "Stale · Preview unavailable" : "Stale · Tap to refresh";
+            return active ? "Stale · Tap to pause" : "Stale · Tap to resume";
+        }
+        if (frame != null) {
+            return "Tap to pause";
         }
         if (unavailable) {
             return "Preview unavailable";
         }
-        return frame == null ? "" : "Tap to refresh";
+        return "Loading preview";
     }
 
     function hasFrame() as Boolean {
         return frame != null;
     }
 
-    function canRequest() as Boolean {
-        return pendingId == null && receivedId == null;
+    function start() as Void {
+        active = true;
+        unavailable = false;
+        WatchUi.requestUpdate();
+    }
+
+    function pause() as Void {
+        active = false;
+        cancelPending("paused");
+        markStale();
+        WatchUi.requestUpdate();
+    }
+
+    function refreshDue(now as Number) as Boolean {
+        var scheduled = nextRequestAt;
+        return active && pendingId == null && receivedId == null &&
+            (scheduled == null || now - scheduled >= 0);
     }
 
     function request(id as String) as Void {
-        if (!canRequest()) {
-            return;
-        }
         pendingId = id;
         requestedAt = System.getTimer();
-        unavailable = false;
-        WatchUi.requestUpdate();
+        nextRequestAt = requestedAt + REFRESH_MS;
         Communications.transmit(REQUEST + id, null, new LivePreviewListener(self, id));
     }
 
     function check(now as Number) as Void {
         if (pendingId != null && now - requestedAt >= REQUEST_TIMEOUT_MS) {
-            invalidate("timeout");
+            fail("timeout");
         }
         if (frame != null && !stale && now - lastFrameAt >= STALE_AFTER_MS) {
+            markStale();
+        }
+    }
+
+    function invalidate(reason as String) as Void {
+        if (active && frame == null && !unavailable) {
+            fail(reason);
+        } else {
+            cancelPending(reason);
+            markStale();
+        }
+    }
+
+    private function markStale() as Void {
+        if (frame != null && !stale) {
             stale = true;
             WatchUi.requestUpdate();
         }
     }
 
-    function invalidate(reason as String) as Void {
+    function cancelPending(reason as String) as Void {
         var id = pendingId;
         if (id != null) {
             System.println("live preview id=" + id + " status=" + reason +
                 " elapsed_ms=" + (System.getTimer() - requestedAt));
             pendingId = null;
+            nextRequestAt = System.getTimer() + RETRY_MS;
+        }
+    }
+
+    private function fail(reason as String) as Void {
+        cancelPending(reason);
+        if (frame == null) {
             unavailable = true;
         }
-        if (id != null || (frame != null && !stale)) {
-            WatchUi.requestUpdate();
-        }
-        stale = frame != null;
+        markStale();
+        WatchUi.requestUpdate();
     }
 
     function sendFailed(id as String) as Void {
         if (id.equals(pendingId)) {
-            invalidate("send_failed");
+            fail("send_failed");
         }
     }
 
@@ -109,7 +146,7 @@ class LivePreview {
             return false;
         }
         if (payload.equals(ERROR + id)) {
-            invalidate("phone_unavailable");
+            fail("phone_unavailable");
             return true;
         }
         var prefix = FRAME + id + ":";
@@ -118,11 +155,11 @@ class LivePreview {
             return false;
         }
         if (System.getTimer() - requestedAt >= REQUEST_TIMEOUT_MS) {
-            invalidate("timeout");
+            fail("timeout");
             return true;
         }
         if (payload.length() < offset + 5 || !":".equals(payload.substring(offset + 4, offset + 5))) {
-            invalidate("invalid");
+            fail("invalid");
             return true;
         }
         var frameWidth = (payload.substring(offset, offset + 2) as String).toNumber();
@@ -130,12 +167,12 @@ class LivePreview {
         if (frameWidth == null || frameHeight == null || frameWidth < 1 || frameHeight < 1 ||
             frameWidth > MAX_EDGE || frameHeight > MAX_EDGE ||
             (frameWidth != MAX_EDGE && frameHeight != MAX_EDGE)) {
-            invalidate("invalid");
+            fail("invalid");
             return true;
         }
-        var bytes = decodePreviewPixels(payload, offset + 5, (frameWidth * frameHeight + 1) / 2);
+        var bytes = decodePreviewPixels(payload, offset + 5, (frameWidth * frameHeight + 3) / 4);
         if (bytes == null) {
-            invalidate("invalid");
+            fail("invalid");
             return true;
         }
         frame = new LivePreviewFrame(frameWidth, frameHeight, bytes);
@@ -161,20 +198,30 @@ class LivePreview {
         var index = 0;
         for (var row = 0; row < image.height; row++) {
             var py = top + row * scale;
+            var runStart = 0;
+            var shade = -1;
             for (var column = 0; column < image.width; column++) {
-                var packed = image.pixels[index / 2];
-                var gray = index % 2 == 0 ? packed >> 4 : packed & 15;
-                dc.setColor(gray * 0x111111, Graphics.COLOR_TRANSPARENT);
-                dc.fillRectangle(left + column * scale, py, scale, scale);
+                var packed = image.pixels[index / 4];
+                var gray = (packed >> (6 - (index % 4) * 2)) & 3;
+                if (gray != shade) {
+                    if (column > 0) {
+                        dc.fillRectangle(left + runStart * scale, py, (column - runStart) * scale, scale);
+                    }
+                    dc.setColor(gray * 0x555555, Graphics.COLOR_TRANSPARENT);
+                    shade = gray;
+                    runStart = column;
+                }
                 index++;
             }
+            dc.fillRectangle(left + runStart * scale, py, (image.width - runStart) * scale, scale);
         }
         if (id != null) {
             receivedId = null;
             var finished = System.getTimer();
             System.println("live preview id=" + id + " status=rendered width=" + image.width +
                 " height=" + image.height + " draw_ms=" + (finished - started) +
-                " elapsed_ms=" + (finished - requestedAt) + " used_b=" + System.getSystemStats().usedMemory);
+                " elapsed_ms=" + (finished - requestedAt) + " render_at_ms=" + finished +
+                " used_b=" + System.getSystemStats().usedMemory);
         }
         return true;
     }

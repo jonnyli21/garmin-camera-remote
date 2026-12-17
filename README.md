@@ -42,7 +42,7 @@ In the Venu 2 simulator, check that **Link unavailable** appears and **Shutter**
 
 The [synthetic Preview Frame probe](docs/preview-probe.md) compares payloads and renderers and gives the offline hardware test steps.
 
-For live framing and the four-edge check, see [On-demand Preview Frame](docs/live-preview.md).
+For refresh and shutter timing and the four-edge check, see [Watch Preview Frame](docs/live-preview.md).
 
 Connect the physical Venu 2 over USB and run `bash scripts/watch-deploy.sh watch`. The command installs or updates the signed app on one identifiable Venu 2. For a Windows portable device, it reads the copied PRG back to verify the transfer. If the command prints manual sideload steps, copy `watch/bin/CameraRemote.prg` to the watch's `GARMIN/APPS` folder in File Explorer. Eject if offered, unplug, and open **Camera Remote** from the watch's app list. Follow the [offline physical-pair check](docs/messaging-smoke.md#physical-pair).
 

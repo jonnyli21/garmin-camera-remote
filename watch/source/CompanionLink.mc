@@ -44,7 +44,7 @@ class CompanionLink {
 
     function start() as Void {
         Communications.registerForPhoneAppMessages(method(:onMessage));
-        timer.start(method(:checkLink), 1000, true);
+        timer.start(method(:checkLink), 500, true);
     }
 
     function stop() as Void {
@@ -80,15 +80,25 @@ class CompanionLink {
         captureTimedOut = false;
         usedOffer = offer;
         captureResult = "Taking photo…";
-        livePreview.invalidate("capture_requested");
+        livePreview.cancelPending("capture_requested");
         WatchUi.requestUpdate();
         Communications.transmit(TAKE + offer, null, new Communications.ConnectionListener());
         System.println("shutter press id=" + offer);
     }
 
-    function requestPreview() as Void {
-        if (canCapture()) {
+    function togglePreview() as Void {
+        if (livePreview.active && !preview.hasFrame()) {
+            livePreview.pause();
+        } else if (canCapture()) {
             preview.reset();
+            livePreview.start();
+            refreshPreview(System.getTimer());
+        }
+    }
+
+    private function refreshPreview(now as Number) as Void {
+        if (canCapture() && pendingId == null && expectedAck == null &&
+            !preview.hasFrame() && livePreview.refreshDue(now)) {
             sequence += 1;
             livePreview.request(session + "-" + sequence);
         }
@@ -135,6 +145,10 @@ class CompanionLink {
             captureResult = "Check phone";
             WatchUi.requestUpdate();
         }
+        if (expectedAck != null && now - repliedAt >= TIMEOUT_MS) {
+            expectedAck = null;
+        }
+        refreshPreview(now);
     }
 
     function onSendError(id as String) as Void {
@@ -160,7 +174,7 @@ class CompanionLink {
         if (!(payload instanceof String)) {
             return;
         }
-        if (livePreview.receive(payload) || receiveAck(payload) || receiveOutcome(payload)) {
+        if (receiveAck(payload) || receiveOutcome(payload) || livePreview.receive(payload)) {
             return;
         }
         if (payload.length() <= PING.length() || payload.length() > PING.length() + 64) {

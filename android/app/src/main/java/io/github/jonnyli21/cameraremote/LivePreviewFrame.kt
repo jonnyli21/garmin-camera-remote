@@ -12,7 +12,7 @@ internal class LivePreviewFrame private constructor(
     fun encode(): String = Base64.encodeToString(pixels, Base64.NO_WRAP)
 
     companion object {
-        private const val MAX_EDGE = 32
+        private const val MAX_EDGE = 64
 
         fun from(image: ImageProxy): LivePreviewFrame {
             val crop = image.cropRect
@@ -39,7 +39,7 @@ internal class LivePreviewFrame private constructor(
                 270 -> Triple(cropStart + (crop.width() - 1) * pixelStride, rowStride, -pixelStride)
                 else -> Triple(cropStart, pixelStride, rowStride)
             }
-            val packed = ByteArray((width * height + 1) / 2)
+            val packed = ByteArray((width * height + 3) / 4)
 
             for (row in 0 until height) {
                 val top = row * sourceHeight / height
@@ -55,10 +55,10 @@ internal class LivePreviewFrame private constructor(
                             offset += xStep
                         }
                     }
-                    val shade = (sum / ((right - left) * (bottom - top))) ushr 4
+                    val shade = (sum / ((right - left) * (bottom - top))) ushr 6
                     val index = row * width + column
-                    val shift = if (index % 2 == 0) 4 else 0
-                    packed[index / 2] = (packed[index / 2].toInt() or (shade shl shift)).toByte()
+                    val shift = 6 - (index % 4) * 2
+                    packed[index / 4] = (packed[index / 4].toInt() or (shade shl shift)).toByte()
                 }
             }
             return LivePreviewFrame(width, height, packed)

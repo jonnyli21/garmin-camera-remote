@@ -17,9 +17,11 @@ import com.garmin.android.connectiq.IQDevice.IQDeviceStatus
 import com.garmin.android.connectiq.exception.InvalidStateException
 import com.garmin.android.connectiq.exception.ServiceUnavailableException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,6 +45,7 @@ internal class CompanionLink(
         const val PREVIEW_FRAME = "1:preview-frame:"
         const val PREVIEW_ERROR = "1:preview-error:"
         const val PREVIEW_TAG = "CameraRemotePreview"
+        const val PREVIEW_SEND_RETRY_MS = 100L
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
         const val LINK_EXPIRY_MS = 8_000L
@@ -71,6 +74,7 @@ internal class CompanionLink(
     }
     @OptIn(ExperimentalCoroutinesApi::class)
     private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val controlSends = AtomicInteger()
     private val expireLink = Runnable {
         available = false
         shutterOffer = null
@@ -100,6 +104,8 @@ internal class CompanionLink(
     var available by mutableStateOf(false)
         private set
     var result by mutableStateOf("")
+        private set
+    var previewDeliveryPaused by mutableStateOf(false)
         private set
     val canPing: Boolean get() = transportConnected && pending?.manual != true
     val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running && livePreviewId == null
@@ -185,7 +191,12 @@ internal class CompanionLink(
     fun sendPreview(trial: PreviewTrial) {
         val device = target ?: return
         if (!foreground || !canSendPreview) return
-        preview.start(trial) { payload, report -> previewSends.add(send(device, payload, report)) }
+        preview.start(trial) { payload, report -> previewSends.add(send(device, payload, report = report)) }
+    }
+
+    fun togglePreviewDelivery() {
+        previewDeliveryPaused = !previewDeliveryPaused
+        if (previewDeliveryPaused) stopLivePreview("delivery paused")
     }
 
     private fun sendPing(manual: Boolean) {
@@ -240,11 +251,7 @@ internal class CompanionLink(
     }
 
     private fun sendLivePreview(device: IQDevice, id: String) {
-        if (id == livePreviewId) return
-        if (!canSendPreview || !cameraReady()) {
-            send(device, PREVIEW_ERROR + id)
-            return
-        }
+        if (previewDeliveryPaused || !canSendPreview || !cameraReady()) return
         livePreviewId = id
         handler.postDelayed(previewTimeout, TIMEOUT_MS)
         val started = SystemClock.elapsedRealtime()
@@ -258,7 +265,7 @@ internal class CompanionLink(
             }
             Log.i(PREVIEW_TAG, "live id=$id width=${frame?.width} height=${frame?.height} " +
                 "message_chars=${payload.length} read_ms=${SystemClock.elapsedRealtime() - started}")
-            livePreviewSend = send(device, payload) { status ->
+            livePreviewSend = send(device, payload, control = false) { status ->
                 if (livePreviewId == id) stopLivePreview("SDK $status")
             }
         }
@@ -313,17 +320,32 @@ internal class CompanionLink(
         }
     }
 
-    private fun send(device: IQDevice, payload: Any, report: ((String) -> Unit)? = null): Job {
+    private fun send(
+        device: IQDevice,
+        payload: Any,
+        control: Boolean = true,
+        report: ((String) -> Unit)? = null,
+    ): Job {
         val listener = report?.let {
             ConnectIQ.IQSendMessageListener { _, _, status ->
                 handler.post { it(status.name) }
             }
         }
-        return activity.lifecycleScope.launch {
+        if (control) controlSends.incrementAndGet()
+        val job = activity.lifecycleScope.launch {
             try {
-                withContext(sendDispatcher) {
-                    sdk.sendMessage(device, watchApp, payload, listener, true)
-                }
+                do {
+                    val sent = withContext(sendDispatcher) {
+                        if (!control && controlSends.get() > 0) {
+                            false
+                        } else {
+                            sdk.sendMessage(device, watchApp, payload, listener, true)
+                            true
+                        }
+                    }
+                    // Keep the frame cancellable while control messages take the next SDK slot.
+                    if (!sent) delay(PREVIEW_SEND_RETRY_MS)
+                } while (!sent)
             } catch (error: InvalidStateException) {
                 Log.w(TAG, "Connect IQ send failed", error)
                 report?.invoke("SDK_INVALID_STATE")
@@ -332,6 +354,8 @@ internal class CompanionLink(
                 report?.invoke("SDK_UNAVAILABLE")
             }
         }
+        if (control) job.invokeOnCompletion { controlSends.decrementAndGet() }
+        return job
     }
 
     private fun markAvailable() {
