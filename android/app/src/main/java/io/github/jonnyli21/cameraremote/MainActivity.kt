@@ -44,6 +44,7 @@ import androidx.core.view.WindowCompat
 class MainActivity : ComponentActivity() {
     private lateinit var link: CompanionLink
     private lateinit var viewfinder: PhoneViewfinder
+    private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var foreground = false
     private var hasCameraPermission by mutableStateOf(false)
     private var canRequestCameraPermission by mutableStateOf(true)
@@ -64,8 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         viewfinder = PhoneViewfinder(this) { link.cameraStateChanged() }
-        val tethered = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
-            intent.getBooleanExtra("connectiq_tethered", false)
+        val tethered = debuggable && intent.getBooleanExtra("connectiq_tethered", false)
         link = CompanionLink(
             this, tethered,
             cameraReady = { foreground && viewfinder.ready && canSaveToGallery },
@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
                 Text(stringResource(R.string.watch_diagnostics))
             }
         }
-        if (showDiagnostics) WatchDiagnostics(link, onClose = { showDiagnostics = false })
+        if (showDiagnostics) WatchDiagnostics(link, debuggable, onClose = { showDiagnostics = false })
     }
 
     @Composable
@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun WatchDiagnostics(link: CompanionLink, onClose: () -> Unit) {
+private fun WatchDiagnostics(link: CompanionLink, debuggable: Boolean, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.watch_diagnostics)) },
@@ -237,6 +237,20 @@ private fun WatchDiagnostics(link: CompanionLink, onClose: () -> Unit) {
                 if (link.result.isNotEmpty()) Text(link.result)
                 TextButton(onClick = link::togglePreviewDelivery) {
                     Text(if (link.previewDeliveryPaused) "Resume preview delivery" else "Pause preview delivery")
+                }
+                if (debuggable) {
+                    Text(
+                        when {
+                            link.testLinkDown -> "Simulated disconnect (10 seconds)"
+                            link.captureDisconnect != null -> "Armed: ${link.captureDisconnect?.label}"
+                            else -> "Simulate disconnect on next shutter press"
+                        },
+                    )
+                    for (point in CaptureDisconnect.entries) {
+                        TextButton(onClick = { link.armCaptureDisconnect(point) }, enabled = !link.testLinkDown) {
+                            Text(point.label)
+                        }
+                    }
                 }
                 for (trial in PreviewTrial.entries) {
                     Button(onClick = { link.sendPreview(trial) }, enabled = link.canSendPreview) {

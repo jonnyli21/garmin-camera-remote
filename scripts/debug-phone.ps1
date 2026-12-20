@@ -40,7 +40,7 @@ $output = Join-Path $directory.FullName "phone-$timestamp.log"
 [string[]] $mode = if ($Dump) { '-d' } else { '-T', '1' }
 
 Write-Host "Capturing logs from $Serial to $output"
-if (!$Dump) { Write-Host 'Reproduce the stall, then press Ctrl+C to stop the capture.' }
+if (!$Dump) { Write-Host 'Run the test, then press Ctrl+C to stop collecting logs.' }
 & $adb -s $Serial logcat @mode -v threadtime -s CameraRemotePreview:I CameraRemoteLink:I RemoteShutter:I |
     Tee-Object -FilePath $output
 if ($LASTEXITCODE -ne 0) { throw "ADB logcat stopped with exit code $LASTEXITCODE." }

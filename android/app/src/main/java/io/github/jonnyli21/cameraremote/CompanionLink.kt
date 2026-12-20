@@ -25,6 +25,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal enum class CaptureDisconnect(val label: String) {
+    BEFORE_ACCEPTANCE("Before acceptance"),
+    AFTER_ACCEPTANCE("After acceptance"),
+    AFTER_SAVE("After gallery save"),
+}
+
 internal class CompanionLink(
     private val activity: ComponentActivity,
     tethered: Boolean,
@@ -54,8 +60,10 @@ internal class CompanionLink(
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
         const val LINK_EXPIRY_MS = 8_000L
+        const val TEST_DISCONNECT_MS = 10_000L
         const val CONFIRMATION_RETRY_MS = 500L
         const val TAG = "CameraRemoteLink"
+        const val SHUTTER_TAG = "RemoteShutter"
     }
 
     private data class PendingPing(val id: String, val sentAt: Long, val manual: Boolean)
@@ -80,11 +88,11 @@ internal class CompanionLink(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val controlSends = AtomicInteger()
-    private val expireLink = Runnable {
-        Log.i(TAG, "heartbeat event=link_expired")
-        available = false
-        shutterOffer = null
-        stopLivePreview("link expired")
+    private val expireLink = Runnable { invalidateLink("heartbeat_expired") }
+    private val restoreTestLink = Runnable {
+        testLinkDown = false
+        Log.i(SHUTTER_TAG, "event=test_link_restored")
+        probeNow()
     }
     private val previewTimeout = Runnable { stopLivePreview("timeout") }
     private val pingTimeout = Runnable {
@@ -101,12 +109,19 @@ internal class CompanionLink(
     private var pending by mutableStateOf<PendingPing?>(null)
     private var foreground = false
     private var closed = false
+    // Include a link epoch in heartbeat IDs so the watch also notices short outages.
+    private var linkEpoch = UUID.randomUUID().toString().take(13)
     private var shutterOffer: String? = null
+    private var expiredOffer: String? = null
     private var activeCapture by mutableStateOf<String?>(null)
     private var completedCapture: CompletedCapture? = null
     private var livePreviewId: String? = null
     private var livePreviewSend: Job? = null
     private var pacedPreview by mutableStateOf(false)
+    var captureDisconnect by mutableStateOf<CaptureDisconnect?>(null)
+        private set
+    var testLinkDown by mutableStateOf(false)
+        private set
 
     var transportStatus by mutableStateOf("Connecting to Garmin")
         private set
@@ -117,7 +132,8 @@ internal class CompanionLink(
         private set
     var previewDeliveryPaused by mutableStateOf(false)
         private set
-    val canPing: Boolean get() = transportConnected && !pacedPreview && pending?.manual != true
+    private val canCommunicate: Boolean get() = foreground && transportConnected && !testLinkDown
+    val canPing: Boolean get() = canCommunicate && !pacedPreview && pending?.manual != true
     val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running && livePreviewId == null
 
     fun start() = sdk.initialize(activity, false, this)
@@ -129,18 +145,14 @@ internal class CompanionLink(
 
     fun pause() {
         foreground = false
-        shutterOffer = null
         handler.removeCallbacks(probe)
-        handler.removeCallbacks(expireLink)
-        available = false
-        preview.cancel("paused")
-        stopLivePreview("paused")
-        finishPing("")
+        invalidateLink("paused")
     }
 
     fun close() {
         closed = true
         pause()
+        handler.removeCallbacks(restoreTestLink)
         try {
             sdk.unregisterAllForEvents()
         } catch (_: InvalidStateException) {
@@ -171,7 +183,7 @@ internal class CompanionLink(
             }
             sdk.registerForAppEvents(device, watchApp) { _, _, messages, status ->
                 activity.runOnUiThread {
-                    if (foreground && transportConnected && status == IQMessageStatus.SUCCESS) {
+                    if (canCommunicate && status == IQMessageStatus.SUCCESS) {
                         onMessage(device, messages.singleOrNull() as? String)
                     }
                 }
@@ -192,7 +204,7 @@ internal class CompanionLink(
 
     fun cameraStateChanged() {
         if (!cameraReady()) {
-            shutterOffer = null
+            expireOffer("camera_unavailable")
             stopLivePreview("camera unavailable")
         }
         if (pending == null) sendPing(manual = false)
@@ -209,12 +221,26 @@ internal class CompanionLink(
         if (previewDeliveryPaused) stopLivePreview("delivery paused")
     }
 
+    fun armCaptureDisconnect(point: CaptureDisconnect) {
+        captureDisconnect = if (captureDisconnect == point) null else point
+    }
+
+    private fun simulateDisconnect(point: CaptureDisconnect, id: String): Boolean {
+        if (captureDisconnect != point) return false
+        captureDisconnect = null
+        testLinkDown = true
+        Log.i(SHUTTER_TAG, "id=$id event=test_link_lost point=${point.name}")
+        invalidateLink("test_disconnect")
+        handler.postDelayed(restoreTestLink, TEST_DISCONNECT_MS)
+        return true
+    }
+
     private fun sendPing(manual: Boolean) {
         val device = target ?: return
-        if (!foreground || !canPing) return
+        if (!canPing) return
 
         // The watch echoes this ID and uses the prefix to detect paced preview support.
-        val ping = PendingPing(PACED_PING_PREFIX + UUID.randomUUID(), SystemClock.elapsedRealtime(), manual)
+        val ping = PendingPing("$PACED_PING_PREFIX$linkEpoch.${UUID.randomUUID()}", SystemClock.elapsedRealtime(), manual)
         pending = ping
         if (manual) result = "Waiting for pong"
         handler.removeCallbacks(pingTimeout)
@@ -344,42 +370,57 @@ internal class CompanionLink(
     }
 
     private fun onCaptureMessage(device: IQDevice, id: String, take: Boolean) {
+        Log.i(SHUTTER_TAG, "id=$id event=${if (take) "take_received" else "status_received"}")
         val completed = completedCapture
         when {
             id == activeCapture -> sendOutcome(device, id, CaptureOutcome.TAKING)
             id == completed?.id -> sendOutcome(device, id, completed.outcome)
-            !take -> {
-                if (id == shutterOffer) shutterOffer = null
-                sendOutcome(device, id, CaptureOutcome.UNKNOWN)
+            id == expiredOffer -> sendOutcome(device, id, CaptureOutcome.FAILED)
+            !take && id == shutterOffer -> {
+                // A query can close an unaccepted request, even if its TAKE arrives later.
+                expireOffer("status_before_acceptance")
+                sendOutcome(device, id, CaptureOutcome.FAILED)
             }
+            !take -> sendOutcome(device, id, CaptureOutcome.UNKNOWN)
             !available || id != shutterOffer || activeCapture != null || !cameraReady() ->
                 sendOutcome(device, id, CaptureOutcome.FAILED)
             else -> {
+                if (simulateDisconnect(CaptureDisconnect.BEFORE_ACCEPTANCE, id)) return
                 shutterOffer = null
                 activeCapture = id
+                Log.i(SHUTTER_TAG, "id=$id event=accepted")
+                simulateDisconnect(CaptureDisconnect.AFTER_ACCEPTANCE, id)
                 preview.cancel("capture requested")
                 stopLivePreview("capture requested")
                 capture(id) { saved ->
                     val outcome = if (saved) CaptureOutcome.SAVED else CaptureOutcome.FAILED
                     activeCapture = null
                     completedCapture = CompletedCapture(id, outcome)
-                    sendOutcome(device, id, outcome)
-                    // Repeat the cached result once so a missed message need not wait for a status query.
-                    handler.postDelayed({
-                        if (completedCapture?.id == id && activeCapture == null) {
-                            sendOutcome(device, id, outcome)
-                        }
-                    }, CONFIRMATION_RETRY_MS)
+                    Log.i(SHUTTER_TAG, "id=$id event=completed outcome=${outcome.wireValue}")
+                    if (saved) simulateDisconnect(CaptureDisconnect.AFTER_SAVE, id)
+                    if (sendOutcome(device, id, outcome)) {
+                        val completionEpoch = linkEpoch
+                        // Retry once on the same link. A new link recovers by querying the request.
+                        handler.postDelayed({
+                            if (linkEpoch == completionEpoch && completedCapture?.id == id && activeCapture == null) {
+                                sendOutcome(device, id, outcome)
+                            }
+                        }, CONFIRMATION_RETRY_MS)
+                    }
                     if (pending == null) sendPing(manual = false)
                 }
             }
         }
     }
 
-    private fun sendOutcome(device: IQDevice, id: String, outcome: CaptureOutcome) {
-        if (!closed && foreground && transportConnected) {
-            send(device, OUTCOME + id + ":" + outcome.wireValue)
+    private fun sendOutcome(device: IQDevice, id: String, outcome: CaptureOutcome): Boolean {
+        if (closed || !canCommunicate || !available) {
+            Log.i(SHUTTER_TAG, "id=$id event=outcome_deferred outcome=${outcome.wireValue}")
+            return false
         }
+        Log.i(SHUTTER_TAG, "id=$id event=outcome_queued outcome=${outcome.wireValue}")
+        send(device, OUTCOME + id + ":" + outcome.wireValue)
+        return true
     }
 
     private fun send(
@@ -447,8 +488,10 @@ internal class CompanionLink(
 
     private fun updateDeviceStatus(device: IQDevice, status: IQDeviceStatus) {
         if (status == IQDeviceStatus.CONNECTED) {
+            val reconnecting = !transportConnected
             transportConnected = true
             transportStatus = "${device.friendlyName} connected"
+            if (reconnecting) probeNow()
         } else {
             transportLost("${device.friendlyName} disconnected")
         }
@@ -456,13 +499,32 @@ internal class CompanionLink(
 
     private fun transportLost(message: String) {
         transportConnected = false
-        available = false
-        shutterOffer = null
         transportStatus = message
+        invalidateLink("transport_disconnected")
+    }
+
+    private fun invalidateLink(reason: String) {
+        Log.i(TAG, "heartbeat event=link_invalidated reason=$reason active_id=$activeCapture")
+        available = false
+        expireOffer(reason)
+        linkEpoch = UUID.randomUUID().toString().take(13)
         handler.removeCallbacks(expireLink)
-        preview.cancel("disconnected")
-        stopLivePreview("disconnected")
         finishPing("Disconnected")
+        preview.cancel(reason)
+        stopLivePreview(reason)
+    }
+
+    private fun expireOffer(reason: String) {
+        val id = shutterOffer ?: return
+        shutterOffer = null
+        expiredOffer = id
+        Log.i(SHUTTER_TAG, "id=$id event=offer_expired reason=$reason")
+    }
+
+    private fun probeNow() {
+        if (!canCommunicate) return
+        handler.removeCallbacks(probe)
+        handler.post(probe)
     }
 
     private inline fun withSdk(action: () -> Unit) {
