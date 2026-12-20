@@ -17,6 +17,7 @@ class CompanionLink {
     const LINK_EXPIRY_MS = 8000;
     const CAPTURE_TIMEOUT_MS = 30000;
     private const RECEIPT_PING_PREFIX = "r-";
+    private const PACED_PING_PREFIX = "r-p-";
 
     private var timer as Timer.Timer = new Timer.Timer();
     private var session as String;
@@ -33,6 +34,8 @@ class CompanionLink {
     private var pressedAt as Number = 0;
     private var captureTimedOut as Boolean = false;
     private var supportsPreviewReceipt as Boolean = false;
+    private var supportsPacedPreview as Boolean = false;
+    private var previewSlot as Boolean = false;
 
     var available as Boolean = false;
     var result as String = "";
@@ -58,6 +61,8 @@ class CompanionLink {
         available = false;
         shutterOffer = null;
         supportsPreviewReceipt = false;
+        supportsPacedPreview = false;
+        previewSlot = false;
         result = "";
         preview.reset();
         livePreview.reset();
@@ -100,10 +105,11 @@ class CompanionLink {
     }
 
     private function refreshPreview(now as Number) as Void {
-        if (canCapture() && pendingId == null && expectedAck == null &&
+        if (canCapture() && pendingId == null && expectedAck == null && (!supportsPacedPreview || previewSlot) &&
             !preview.hasFrame() && livePreview.refreshDue(now)) {
+            previewSlot = false;
             sequence += 1;
-            livePreview.request(session + "-" + sequence, supportsPreviewReceipt);
+            livePreview.request(session + "-" + sequence, supportsPreviewReceipt, supportsPacedPreview);
         }
     }
 
@@ -136,6 +142,7 @@ class CompanionLink {
             System.println("heartbeat event=link_expired age_ms=" + (now - receivedAt));
             available = false;
             shutterOffer = null;
+            previewSlot = false;
             livePreview.invalidate("link_expired");
             WatchUi.requestUpdate();
         }
@@ -193,6 +200,8 @@ class CompanionLink {
         if (type.equals(PING)) {
             supportsPreviewReceipt = id.length() >= RECEIPT_PING_PREFIX.length() &&
                 RECEIPT_PING_PREFIX.equals(id.substring(0, RECEIPT_PING_PREFIX.length()));
+            supportsPacedPreview = id.length() >= PACED_PING_PREFIX.length() &&
+                PACED_PING_PREFIX.equals(id.substring(0, PACED_PING_PREFIX.length()));
             System.println("heartbeat id=" + id + " event=ping_received");
             expectedAck = ACK + id;
             repliedAt = System.getTimer();
@@ -229,6 +238,7 @@ class CompanionLink {
             shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
                 payload.substring(offerOffset, null) : null;
             offerReportedAt = System.getTimer();
+            previewSlot = shutterOffer != null;
             System.println("heartbeat ack=" + ack + " event=ack_received elapsed_ms=" + elapsed +
                 " camera_ready=" + (shutterOffer != null));
             if (shutterOffer == null) {

@@ -18,17 +18,17 @@ class LivePreviewFrame {
 
 class LivePreview {
     const DISPLAY_SIZE = 128;
-    private const STANDARD_EDGE = 64;
-    private const SMALL_EDGE = 32;
+    private const FRAME_EDGE = 64;
     private const REQUEST = "1:preview:";
-    private const SMALL_REQUEST = "1:preview-small:";
+    private const PACED_REQUEST = "1:preview-paced:";
+    private const RECEIPT = "1:preview-received:";
     private const FRAME = "1:preview-frame:";
     private const ERROR = "1:preview-error:";
+    private const BUSY = "1:preview-busy:";
     private const REQUEST_TIMEOUT_MS = 8000;
     private const REFRESH_MS = 2000;
     private const RETRY_MS = 3000;
     private const STALE_AFTER_MS = 6000;
-    private const LINK_EXPIRIES_BEFORE_FALLBACK = 2;
 
     private var pendingId as String? = null;
     private var requestedAt as Number = 0;
@@ -37,8 +37,7 @@ class LivePreview {
     private var frame as LivePreviewFrame? = null;
     private var receivedId as String? = null;
     private var lastRenderedId as String? = null;
-    private var requestEdge as Number = STANDARD_EDGE;
-    private var linkExpiries as Number = 0;
+    private var sendReceipt as Boolean = false;
     private var unavailable as Boolean = false;
     var active as Boolean = false;
     private var stale as Boolean = false;
@@ -49,8 +48,7 @@ class LivePreview {
         frame = null;
         receivedId = null;
         lastRenderedId = null;
-        requestEdge = STANDARD_EDGE;
-        linkExpiries = 0;
+        sendReceipt = false;
         unavailable = false;
         active = false;
         stale = false;
@@ -92,14 +90,16 @@ class LivePreview {
             (scheduled == null || now - scheduled >= 0);
     }
 
-    function request(id as String, supportsReceipt as Boolean) as Void {
+    function request(id as String, supportsReceipt as Boolean, paced as Boolean) as Void {
         pendingId = id;
         requestedAt = System.getTimer();
         nextRequestAt = requestedAt + REFRESH_MS;
-        var prefix = requestEdge == STANDARD_EDGE ? REQUEST : SMALL_REQUEST;
+        sendReceipt = paced;
+        var prefix = paced ? PACED_REQUEST : REQUEST;
         var receipt = supportsReceipt ? lastRenderedId : null;
         var payload = receipt == null ? prefix + id : prefix + id + ":" + receipt;
-        System.println("live preview id=" + id + " status=requested edge=" + requestEdge + " receipt=" + receipt);
+        System.println("live preview id=" + id + " status=requested edge=" + FRAME_EDGE +
+            " paced=" + paced + " receipt=" + receipt);
         Communications.transmit(payload, null, new LivePreviewListener(self, id));
     }
 
@@ -113,15 +113,6 @@ class LivePreview {
     }
 
     function invalidate(reason as String) as Void {
-        if (pendingId != null && requestEdge == STANDARD_EDGE) {
-            if (reason.equals("link_expired")) {
-                linkExpiries += 1;
-            }
-            if (linkExpiries >= LINK_EXPIRIES_BEFORE_FALLBACK ||
-                System.getTimer() - requestedAt >= STALE_AFTER_MS) {
-                useSmallFrames(reason);
-            }
-        }
         if (active && frame == null && !unavailable) {
             fail(reason);
         } else {
@@ -148,22 +139,12 @@ class LivePreview {
     }
 
     private function fail(reason as String) as Void {
-        if (reason.equals("timeout") || reason.equals("send_failed")) {
-            useSmallFrames(reason);
-        }
         cancelPending(reason);
         if (frame == null) {
             unavailable = true;
         }
         markStale();
         WatchUi.requestUpdate();
-    }
-
-    private function useSmallFrames(reason as String) as Void {
-        if (requestEdge == STANDARD_EDGE) {
-            requestEdge = SMALL_EDGE;
-            System.println("live preview edge=" + requestEdge + " reason=" + reason);
-        }
     }
 
     function sendFailed(id as String) as Void {
@@ -176,6 +157,11 @@ class LivePreview {
         var id = pendingId;
         if (id == null) {
             return false;
+        }
+        if (payload.equals(BUSY + id)) {
+            System.println("live preview id=" + id + " status=heartbeat_pending");
+            pendingId = null;
+            return true;
         }
         if (payload.equals(ERROR + id)) {
             fail("phone_unavailable");
@@ -199,8 +185,8 @@ class LivePreview {
         var frameWidth = (payload.substring(offset, offset + 2) as String).toNumber();
         var frameHeight = (payload.substring(offset + 2, offset + 4) as String).toNumber();
         if (frameWidth == null || frameHeight == null || frameWidth < 1 || frameHeight < 1 ||
-            frameWidth > requestEdge || frameHeight > requestEdge ||
-            (frameWidth != requestEdge && frameHeight != requestEdge)) {
+            frameWidth > FRAME_EDGE || frameHeight > FRAME_EDGE ||
+            (frameWidth != FRAME_EDGE && frameHeight != FRAME_EDGE)) {
             fail("invalid");
             return true;
         }
@@ -215,9 +201,6 @@ class LivePreview {
         pendingId = null;
         stale = false;
         unavailable = false;
-        if (elapsed >= STALE_AFTER_MS) {
-            useSmallFrames("slow_frame");
-        }
         WatchUi.requestUpdate();
         return true;
     }
@@ -256,6 +239,9 @@ class LivePreview {
         if (id != null) {
             lastRenderedId = id;
             receivedId = null;
+            if (sendReceipt) {
+                Communications.transmit(RECEIPT + id, null, new Communications.ConnectionListener());
+            }
             var finished = System.getTimer();
             System.println("live preview id=" + id + " status=rendered width=" + image.width +
                 " height=" + image.height + " draw_ms=" + (finished - started) +

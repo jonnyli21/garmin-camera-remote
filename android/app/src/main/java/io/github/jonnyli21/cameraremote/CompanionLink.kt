@@ -42,11 +42,14 @@ internal class CompanionLink(
         const val STATUS = "1:stat:"
         const val OUTCOME = "1:shot:"
         const val PREVIEW_REQUEST = "1:preview:"
+        const val PACED_PREVIEW_REQUEST = "1:preview-paced:"
         const val SMALL_PREVIEW_REQUEST = "1:preview-small:"
+        const val PREVIEW_RECEIPT = "1:preview-received:"
+        const val PREVIEW_BUSY = "1:preview-busy:"
         const val PREVIEW_FRAME = "1:preview-frame:"
         const val PREVIEW_ERROR = "1:preview-error:"
         const val PREVIEW_TAG = "CameraRemotePreview"
-        const val RECEIPT_PING_PREFIX = "r-"
+        const val PACED_PING_PREFIX = "r-p-"
         const val PREVIEW_SEND_RETRY_MS = 100L
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
@@ -103,6 +106,7 @@ internal class CompanionLink(
     private var completedCapture: CompletedCapture? = null
     private var livePreviewId: String? = null
     private var livePreviewSend: Job? = null
+    private var pacedPreview by mutableStateOf(false)
 
     var transportStatus by mutableStateOf("Connecting to Garmin")
         private set
@@ -113,7 +117,7 @@ internal class CompanionLink(
         private set
     var previewDeliveryPaused by mutableStateOf(false)
         private set
-    val canPing: Boolean get() = transportConnected && pending?.manual != true
+    val canPing: Boolean get() = transportConnected && !pacedPreview && pending?.manual != true
     val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running && livePreviewId == null
 
     fun start() = sdk.initialize(activity, false, this)
@@ -209,8 +213,8 @@ internal class CompanionLink(
         val device = target ?: return
         if (!foreground || !canPing) return
 
-        // The watch echoes this ID and uses the prefix to detect preview receipt support.
-        val ping = PendingPing(RECEIPT_PING_PREFIX + UUID.randomUUID(), SystemClock.elapsedRealtime(), manual)
+        // The watch echoes this ID and uses the prefix to detect paced preview support.
+        val ping = PendingPing(PACED_PING_PREFIX + UUID.randomUUID(), SystemClock.elapsedRealtime(), manual)
         pending = ping
         if (manual) result = "Waiting for pong"
         handler.removeCallbacks(pingTimeout)
@@ -220,8 +224,16 @@ internal class CompanionLink(
 
     private fun onMessage(device: IQDevice, payload: String?) {
         if (payload == null || preview.onMessage(payload)) return
+        if (payload.startsWith(PREVIEW_RECEIPT)) {
+            val id = payload.substring(PREVIEW_RECEIPT.length)
+            if (pacedPreview && id == livePreviewId && livePreviewSend != null) {
+                stopLivePreview("watch_received")
+            }
+            return
+        }
         val previewRequest = when {
             payload.startsWith(PREVIEW_REQUEST) -> PREVIEW_REQUEST
+            payload.startsWith(PACED_PREVIEW_REQUEST) -> PACED_PREVIEW_REQUEST
             payload.startsWith(SMALL_PREVIEW_REQUEST) -> SMALL_PREVIEW_REQUEST
             else -> null
         }
@@ -230,12 +242,13 @@ internal class CompanionLink(
             if (fields.all { id -> id.length in 1..32 && id.all { it in '0'..'9' || it == '-' } }) {
                 val id = fields[0]
                 val receipt = fields.getOrNull(1)
-                val edge = if (previewRequest == PREVIEW_REQUEST) 64 else 32
-                Log.i(PREVIEW_TAG, "live id=$id event=request_received edge=$edge receipt=$receipt")
+                val edge = if (previewRequest == SMALL_PREVIEW_REQUEST) 32 else 64
+                val paced = previewRequest == PACED_PREVIEW_REQUEST
+                Log.i(PREVIEW_TAG, "live id=$id event=request_received edge=$edge paced=$paced receipt=$receipt")
                 if (receipt != null && receipt != id && receipt == livePreviewId && livePreviewSend != null) {
                     stopLivePreview("watch_received")
                 }
-                sendLivePreview(device, id, edge)
+                sendLivePreview(device, id, edge, paced)
             }
             return
         }
@@ -265,12 +278,14 @@ internal class CompanionLink(
                 }
                 send(device, ACK + id + ":" + (shutterOffer ?: "-"))
                 finishPing("Pong: $elapsed ms")
+                handler.removeCallbacks(probe)
+                handler.postDelayed(probe, PROBE_INTERVAL_MS)
                 if (ping.manual) Log.i(TAG, "phone rtt_ms=$elapsed")
             }
         }
     }
 
-    private fun sendLivePreview(device: IQDevice, id: String, edge: Int) {
+    private fun sendLivePreview(device: IQDevice, id: String, edge: Int, paced: Boolean) {
         val skipReason = when {
             previewDeliveryPaused -> "delivery_paused"
             !available -> "link_unavailable"
@@ -278,13 +293,16 @@ internal class CompanionLink(
             preview.running -> "probe_active"
             livePreviewId != null -> "preview_in_progress"
             !cameraReady() -> "camera_unavailable"
+            paced && pending != null -> "heartbeat_pending"
             else -> null
         }
         if (skipReason != null) {
             Log.i(PREVIEW_TAG, "live id=$id event=request_skipped reason=$skipReason active_id=$livePreviewId")
+            if (skipReason == "heartbeat_pending") send(device, PREVIEW_BUSY + id)
             return
         }
         livePreviewId = id
+        pacedPreview = paced
         handler.postDelayed(previewTimeout, TIMEOUT_MS)
         val started = SystemClock.elapsedRealtime()
         requestPreview(edge) { frame ->
@@ -298,19 +316,31 @@ internal class CompanionLink(
             Log.i(PREVIEW_TAG, "live id=$id edge=$edge width=${frame?.width} height=${frame?.height} " +
                 "message_chars=${payload.length} read_ms=${SystemClock.elapsedRealtime() - started}")
             livePreviewSend = send(device, payload, control = false) { status ->
-                if (livePreviewId == id) stopLivePreview("SDK $status")
+                if (livePreviewId == id) {
+                    if (paced && frame != null && status == "SUCCESS") {
+                        Log.i(PREVIEW_TAG, "live id=$id event=sdk_sent waiting_for=watch_receipt")
+                    } else {
+                        stopLivePreview("SDK $status")
+                    }
+                }
             }
         }
     }
 
     private fun stopLivePreview(reason: String) {
         val id = livePreviewId ?: return
+        val wasPaced = pacedPreview
+        pacedPreview = false
         livePreviewId = null
         handler.removeCallbacks(previewTimeout)
         cancelPreview()
         livePreviewSend?.cancel()
         livePreviewSend = null
         Log.i(PREVIEW_TAG, "live id=$id finished=$reason")
+        if (wasPaced && foreground && transportConnected && activeCapture == null) {
+            handler.removeCallbacks(probe)
+            handler.post(probe)
+        }
     }
 
     private fun onCaptureMessage(device: IQDevice, id: String, take: Boolean) {
