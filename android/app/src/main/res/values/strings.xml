@@ -12,5 +12,11 @@
     <string name="allow_camera">Allow camera access</string>
     <string name="app_settings">Open app settings</string>
     <string name="watch_diagnostics">Watch diagnostics</string>
+    <string name="watch_preview_settings">Watch preview settings</string>
+    <string name="watch_preview_size">Preview frame size</string>
+    <string name="watch_preview_size_detail">64 px long edge</string>
+    <string name="watch_preview_size_small">32 px long edge</string>
+    <string name="watch_preview_refresh">Minimum refresh interval</string>
+    <string name="watch_preview_refresh_seconds">%1$d seconds</string>
     <string name="close_diagnostics">Close</string>
 </resources>

@@ -15,14 +15,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -52,6 +58,9 @@ class MainActivity : ComponentActivity() {
     private val preferences by lazy { getPreferences(MODE_PRIVATE) }
     private val permissionRequestedKey = "camera_permission_requested"
     private val storagePermissionRequestedKey = "storage_permission_requested"
+    private val previewSizeKey = "watch_preview_edge"
+    private val previewRefreshKey = "watch_preview_refresh_seconds"
+    private var previewSettings by mutableStateOf(WatchPreviewSettings())
     private val storagePermission = Manifest.permission.WRITE_EXTERNAL_STORAGE
     private var canSaveToGallery by mutableStateOf(false)
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -64,6 +73,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        val savedEdge = preferences.getInt(previewSizeKey, PreviewSize.DETAIL.edge)
+        val savedRefresh = preferences.getInt(previewRefreshKey, PreviewRefresh.STANDARD.seconds)
+        previewSettings = WatchPreviewSettings(
+            PreviewSize.entries.firstOrNull { it.edge == savedEdge } ?: PreviewSize.DETAIL,
+            PreviewRefresh.entries.firstOrNull { it.seconds == savedRefresh } ?: PreviewRefresh.STANDARD,
+        )
         viewfinder = PhoneViewfinder(this) { link.cameraStateChanged() }
         val tethered = debuggable && intent.getBooleanExtra("connectiq_tethered", false)
         link = CompanionLink(
@@ -72,6 +87,7 @@ class MainActivity : ComponentActivity() {
             capture = viewfinder::capture,
             requestPreview = viewfinder::requestPreview,
             cancelPreview = viewfinder::cancelPreview,
+            previewSettings = { previewSettings },
         )
         link.start()
         setContent {
@@ -86,6 +102,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ViewfinderScreen() {
         var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+        var showPreviewSettings by rememberSaveable { mutableStateOf(false) }
         Column(
             modifier = Modifier.fillMaxSize().safeDrawingPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -125,11 +142,27 @@ class MainActivity : ComponentActivity() {
                     Text(stringResource(R.string.allow_gallery_save))
                 }
             }
-            TextButton(onClick = { showDiagnostics = true }) {
-                Text(stringResource(R.string.watch_diagnostics))
+            Row {
+                TextButton(onClick = { showPreviewSettings = true }) {
+                    Text(stringResource(R.string.watch_preview_settings))
+                }
+                TextButton(onClick = { showDiagnostics = true }) {
+                    Text(stringResource(R.string.watch_diagnostics))
+                }
             }
         }
         if (showDiagnostics) WatchDiagnostics(link, debuggable, onClose = { showDiagnostics = false })
+        if (showPreviewSettings) {
+            WatchPreviewSettingsDialog(previewSettings, ::savePreviewSettings) { showPreviewSettings = false }
+        }
+    }
+
+    private fun savePreviewSettings(settings: WatchPreviewSettings) {
+        previewSettings = settings
+        preferences.edit()
+            .putInt(previewSizeKey, settings.size.edge)
+            .putInt(previewRefreshKey, settings.refresh.seconds)
+            .apply()
     }
 
     @Composable
@@ -216,6 +249,61 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         link.close()
         super.onDestroy()
+    }
+}
+
+@Composable
+private fun WatchPreviewSettingsDialog(
+    settings: WatchPreviewSettings,
+    onChange: (WatchPreviewSettings) -> Unit,
+    onClose: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.watch_preview_settings)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.selectableGroup()) {
+                    Text(stringResource(R.string.watch_preview_size), style = MaterialTheme.typography.titleSmall)
+                    for (size in PreviewSize.entries) {
+                        PreviewOption(stringResource(size.label), settings.size == size) {
+                            onChange(settings.copy(size = size))
+                        }
+                    }
+                }
+                Column(Modifier.selectableGroup()) {
+                    Text(stringResource(R.string.watch_preview_refresh), style = MaterialTheme.typography.titleSmall)
+                    for (refresh in PreviewRefresh.entries) {
+                        PreviewOption(
+                            stringResource(R.string.watch_preview_refresh_seconds, refresh.seconds),
+                            settings.refresh == refresh,
+                        ) {
+                            onChange(settings.copy(refresh = refresh))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text(stringResource(R.string.close_diagnostics)) }
+        },
+    )
+}
+
+@Composable
+private fun PreviewOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected, onClick = onSelect, role = Role.RadioButton)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label)
     }
 }
 

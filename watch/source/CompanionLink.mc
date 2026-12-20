@@ -264,6 +264,10 @@ class CompanionLink {
                 markCaptureForRecovery("new_link_epoch");
             }
             linkEpoch = epoch;
+            var heartbeat = epochEnd == null ? null : ack.substring(epochEnd + 1, null);
+            var settingsOffset = heartbeat == null ? null : heartbeat.find(".");
+            livePreview.configure(heartbeat == null || settingsOffset == null || !supportsPacedPreview ?
+                null : heartbeat.substring(settingsOffset + 1, null));
             markAvailable();
             shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
                 payload.substring(offerOffset, null) : null;

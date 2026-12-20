@@ -38,6 +38,7 @@ internal class CompanionLink(
     private val capture: (String, (Boolean) -> Unit) -> Unit,
     private val requestPreview: (Int, (LivePreviewFrame?) -> Unit) -> Unit,
     private val cancelPreview: () -> Unit,
+    private val previewSettings: () -> WatchPreviewSettings,
 ) : ConnectIQ.ConnectIQListener {
     private companion object {
         const val WATCH_APP_ID = "5801fe3f07ba48b9b69f68e8193fab9d"
@@ -47,9 +48,6 @@ internal class CompanionLink(
         const val TAKE = "1:take:"
         const val STATUS = "1:stat:"
         const val OUTCOME = "1:shot:"
-        const val PREVIEW_REQUEST = "1:preview:"
-        const val PACED_PREVIEW_REQUEST = "1:preview-paced:"
-        const val SMALL_PREVIEW_REQUEST = "1:preview-small:"
         const val PREVIEW_RECEIPT = "1:preview-received:"
         const val PREVIEW_BUSY = "1:preview-busy:"
         const val PREVIEW_FRAME = "1:preview-frame:"
@@ -67,6 +65,13 @@ internal class CompanionLink(
     }
 
     private data class PendingPing(val id: String, val sentAt: Long, val manual: Boolean)
+    private enum class PreviewRequest(val prefix: String, val size: PreviewSize, val paced: Boolean) {
+        DETAIL("1:preview:", PreviewSize.DETAIL, false),
+        SMALL("1:preview-small:", PreviewSize.SMALL, false),
+        PACED_DETAIL("1:preview-paced:", PreviewSize.DETAIL, true),
+        PACED_SMALL("1:preview-paced-small:", PreviewSize.SMALL, true),
+    }
+
     private enum class CaptureOutcome(val wireValue: String) {
         TAKING("taking"), SAVED("saved"), FAILED("failed"), UNKNOWN("unknown"),
     }
@@ -239,8 +244,10 @@ internal class CompanionLink(
         val device = target ?: return
         if (!canPing) return
 
-        // The watch echoes this ID and uses the prefix to detect paced preview support.
-        val ping = PendingPing("$PACED_PING_PREFIX$linkEpoch.${UUID.randomUUID()}", SystemClock.elapsedRealtime(), manual)
+        // Keep the link epoch before the first dot so older watches can still recognize it.
+        val settings = previewSettings()
+        val id = "$PACED_PING_PREFIX$linkEpoch.${UUID.randomUUID()}.${settings.size.edge}.${settings.refresh.seconds}"
+        val ping = PendingPing(id, SystemClock.elapsedRealtime(), manual)
         pending = ping
         if (manual) result = "Waiting for pong"
         handler.removeCallbacks(pingTimeout)
@@ -257,19 +264,14 @@ internal class CompanionLink(
             }
             return
         }
-        val previewRequest = when {
-            payload.startsWith(PREVIEW_REQUEST) -> PREVIEW_REQUEST
-            payload.startsWith(PACED_PREVIEW_REQUEST) -> PACED_PREVIEW_REQUEST
-            payload.startsWith(SMALL_PREVIEW_REQUEST) -> SMALL_PREVIEW_REQUEST
-            else -> null
-        }
+        val previewRequest = PreviewRequest.entries.firstOrNull { payload.startsWith(it.prefix) }
         if (previewRequest != null) {
-            val fields = payload.substring(previewRequest.length).split(':', limit = 2)
+            val fields = payload.substring(previewRequest.prefix.length).split(':', limit = 2)
             if (fields.all { id -> id.length in 1..32 && id.all { it in '0'..'9' || it == '-' } }) {
                 val id = fields[0]
                 val receipt = fields.getOrNull(1)
-                val edge = if (previewRequest == SMALL_PREVIEW_REQUEST) 32 else 64
-                val paced = previewRequest == PACED_PREVIEW_REQUEST
+                val edge = previewRequest.size.edge
+                val paced = previewRequest.paced
                 Log.i(PREVIEW_TAG, "live id=$id event=request_received edge=$edge paced=$paced receipt=$receipt")
                 if (receipt != null && receipt != id && receipt == livePreviewId && livePreviewSend != null) {
                     stopLivePreview("watch_received")

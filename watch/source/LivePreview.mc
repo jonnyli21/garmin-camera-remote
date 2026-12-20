@@ -18,21 +18,27 @@ class LivePreviewFrame {
 
 class LivePreview {
     const DISPLAY_SIZE = 128;
-    private const FRAME_EDGE = 64;
+    private const DEFAULT_EDGE = 64;
+    private const SMALL_EDGE = 32;
     private const REQUEST = "1:preview:";
     private const PACED_REQUEST = "1:preview-paced:";
+    private const PACED_SMALL_REQUEST = "1:preview-paced-small:";
     private const RECEIPT = "1:preview-received:";
     private const FRAME = "1:preview-frame:";
     private const ERROR = "1:preview-error:";
     private const BUSY = "1:preview-busy:";
     private const REQUEST_TIMEOUT_MS = 8000;
-    private const REFRESH_MS = 2000;
+    private const DEFAULT_REFRESH_MS = 2000;
+    private const SLOW_REFRESH_MS = 8000;
     private const RETRY_MS = 3000;
     private const STALE_AFTER_MS = 6000;
 
     private var pendingId as String? = null;
+    private var frameEdge as Number = DEFAULT_EDGE;
+    private var refreshMs as Number = DEFAULT_REFRESH_MS;
     private var requestedAt as Number = 0;
     private var nextRequestAt as Number? = null;
+    private var retryAt as Number? = null;
     private var lastFrameAt as Number = 0;
     private var frame as LivePreviewFrame? = null;
     private var receivedId as String? = null;
@@ -44,7 +50,10 @@ class LivePreview {
 
     function reset() as Void {
         pendingId = null;
+        frameEdge = DEFAULT_EDGE;
+        refreshMs = DEFAULT_REFRESH_MS;
         nextRequestAt = null;
+        retryAt = null;
         frame = null;
         receivedId = null;
         lastRenderedId = null;
@@ -52,6 +61,24 @@ class LivePreview {
         unavailable = false;
         active = false;
         stale = false;
+    }
+
+    function configure(settings as String?) as Void {
+        // Settings follow the heartbeat UUID. Older phones have no suffix.
+        var separator = settings == null ? null : settings.find(".");
+        var small = settings != null && separator != null && "32".equals(settings.substring(0, separator));
+        var slow = settings != null && separator != null && "8".equals(settings.substring(separator + 1, null));
+        var edge = small ? SMALL_EDGE : DEFAULT_EDGE;
+        var interval = slow ? SLOW_REFRESH_MS : DEFAULT_REFRESH_MS;
+        if (edge != frameEdge) {
+            cancelPending("size_changed");
+            markStale();
+            frameEdge = edge;
+        }
+        if (interval != refreshMs && nextRequestAt != null) {
+            nextRequestAt = requestedAt + interval;
+        }
+        refreshMs = interval;
     }
 
     function status() as String {
@@ -86,19 +113,25 @@ class LivePreview {
 
     function refreshDue(now as Number) as Boolean {
         var scheduled = nextRequestAt;
+        var retry = retryAt;
         return active && pendingId == null && receivedId == null &&
-            (scheduled == null || now - scheduled >= 0);
+            (scheduled == null || now - scheduled >= 0) && (retry == null || now - retry >= 0);
     }
 
     function request(id as String, supportsReceipt as Boolean, paced as Boolean) as Void {
         pendingId = id;
         requestedAt = System.getTimer();
-        nextRequestAt = requestedAt + REFRESH_MS;
+        nextRequestAt = requestedAt + refreshMs;
+        retryAt = null;
         sendReceipt = paced;
-        var prefix = paced ? PACED_REQUEST : REQUEST;
+        var prefix = REQUEST;
+        if (paced) {
+            prefix = frameEdge == SMALL_EDGE ? PACED_SMALL_REQUEST : PACED_REQUEST;
+        }
         var receipt = supportsReceipt ? lastRenderedId : null;
         var payload = receipt == null ? prefix + id : prefix + id + ":" + receipt;
-        System.println("live preview id=" + id + " status=requested edge=" + FRAME_EDGE +
+        System.println("live preview id=" + id + " status=requested edge=" + frameEdge +
+            " refresh_ms=" + refreshMs + " request_at_ms=" + requestedAt +
             " paced=" + paced + " receipt=" + receipt);
         Communications.transmit(payload, null, new LivePreviewListener(self, id));
     }
@@ -107,7 +140,8 @@ class LivePreview {
         if (pendingId != null && now - requestedAt >= REQUEST_TIMEOUT_MS) {
             fail("timeout");
         }
-        if (frame != null && !stale && now - lastFrameAt >= STALE_AFTER_MS) {
+        var staleAfter = refreshMs == SLOW_REFRESH_MS ? refreshMs + STALE_AFTER_MS : STALE_AFTER_MS;
+        if (frame != null && !stale && now - lastFrameAt >= staleAfter) {
             markStale();
         }
     }
@@ -134,7 +168,7 @@ class LivePreview {
             System.println("live preview id=" + id + " status=" + reason +
                 " elapsed_ms=" + (System.getTimer() - requestedAt));
             pendingId = null;
-            nextRequestAt = System.getTimer() + RETRY_MS;
+            retryAt = System.getTimer() + RETRY_MS;
         }
     }
 
@@ -185,8 +219,8 @@ class LivePreview {
         var frameWidth = (payload.substring(offset, offset + 2) as String).toNumber();
         var frameHeight = (payload.substring(offset + 2, offset + 4) as String).toNumber();
         if (frameWidth == null || frameHeight == null || frameWidth < 1 || frameHeight < 1 ||
-            frameWidth > FRAME_EDGE || frameHeight > FRAME_EDGE ||
-            (frameWidth != FRAME_EDGE && frameHeight != FRAME_EDGE)) {
+            frameWidth > frameEdge || frameHeight > frameEdge ||
+            (frameWidth != frameEdge && frameHeight != frameEdge)) {
             fail("invalid");
             return true;
         }
