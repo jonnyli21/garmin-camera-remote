@@ -16,6 +16,7 @@ class CompanionLink {
     const TIMEOUT_MS = 5000;
     const LINK_EXPIRY_MS = 8000;
     const CAPTURE_TIMEOUT_MS = 30000;
+    private const RECEIPT_PING_PREFIX = "r-";
 
     private var timer as Timer.Timer = new Timer.Timer();
     private var session as String;
@@ -31,6 +32,7 @@ class CompanionLink {
     private var captureId as String? = null;
     private var pressedAt as Number = 0;
     private var captureTimedOut as Boolean = false;
+    private var supportsPreviewReceipt as Boolean = false;
 
     var available as Boolean = false;
     var result as String = "";
@@ -55,6 +57,7 @@ class CompanionLink {
         lastReceivedAt = null;
         available = false;
         shutterOffer = null;
+        supportsPreviewReceipt = false;
         result = "";
         preview.reset();
         livePreview.reset();
@@ -100,7 +103,7 @@ class CompanionLink {
         if (canCapture() && pendingId == null && expectedAck == null &&
             !preview.hasFrame() && livePreview.refreshDue(now)) {
             sequence += 1;
-            livePreview.request(session + "-" + sequence);
+            livePreview.request(session + "-" + sequence, supportsPreviewReceipt);
         }
     }
 
@@ -130,6 +133,7 @@ class CompanionLink {
         }
         var receivedAt = lastReceivedAt;
         if (available && receivedAt != null && now - receivedAt >= LINK_EXPIRY_MS) {
+            System.println("heartbeat event=link_expired age_ms=" + (now - receivedAt));
             available = false;
             shutterOffer = null;
             livePreview.invalidate("link_expired");
@@ -146,6 +150,7 @@ class CompanionLink {
             WatchUi.requestUpdate();
         }
         if (expectedAck != null && now - repliedAt >= TIMEOUT_MS) {
+            System.println("heartbeat ack=" + expectedAck + " event=timeout");
             expectedAck = null;
         }
         refreshPreview(now);
@@ -186,6 +191,9 @@ class CompanionLink {
             return;
         }
         if (type.equals(PING)) {
+            supportsPreviewReceipt = id.length() >= RECEIPT_PING_PREFIX.length() &&
+                RECEIPT_PING_PREFIX.equals(id.substring(0, RECEIPT_PING_PREFIX.length()));
+            System.println("heartbeat id=" + id + " event=ping_received");
             expectedAck = ACK + id;
             repliedAt = System.getTimer();
             Communications.transmit(PONG + id, null, new Communications.ConnectionListener());
@@ -215,11 +223,14 @@ class CompanionLink {
             return false;
         }
         expectedAck = null;
-        if (System.getTimer() - repliedAt < TIMEOUT_MS) {
+        var elapsed = System.getTimer() - repliedAt;
+        if (elapsed < TIMEOUT_MS) {
             markAvailable();
             shutterOffer = hasStatus && payload.length() == offerOffset + OFFER_LENGTH ?
                 payload.substring(offerOffset, null) : null;
             offerReportedAt = System.getTimer();
+            System.println("heartbeat ack=" + ack + " event=ack_received elapsed_ms=" + elapsed +
+                " camera_ready=" + (shutterOffer != null));
             if (shutterOffer == null) {
                 livePreview.invalidate("camera_unavailable");
             }
@@ -228,6 +239,8 @@ class CompanionLink {
                 Communications.transmit(STATUS + id, null, new Communications.ConnectionListener());
             }
             WatchUi.requestUpdate();
+        } else {
+            System.println("heartbeat ack=" + ack + " event=ack_late elapsed_ms=" + elapsed);
         }
         return true;
     }

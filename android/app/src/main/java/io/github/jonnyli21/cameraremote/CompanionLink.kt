@@ -46,6 +46,7 @@ internal class CompanionLink(
         const val PREVIEW_FRAME = "1:preview-frame:"
         const val PREVIEW_ERROR = "1:preview-error:"
         const val PREVIEW_TAG = "CameraRemotePreview"
+        const val RECEIPT_PING_PREFIX = "r-"
         const val PREVIEW_SEND_RETRY_MS = 100L
         const val TIMEOUT_MS = 5_000L
         const val PROBE_INTERVAL_MS = 3_000L
@@ -77,12 +78,16 @@ internal class CompanionLink(
     private val sendDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val controlSends = AtomicInteger()
     private val expireLink = Runnable {
+        Log.i(TAG, "heartbeat event=link_expired")
         available = false
         shutterOffer = null
         stopLivePreview("link expired")
     }
     private val previewTimeout = Runnable { stopLivePreview("timeout") }
-    private val pingTimeout = Runnable { finishPing("No pong") }
+    private val pingTimeout = Runnable {
+        pending?.let { Log.i(TAG, "heartbeat id=${it.id} event=pong_timeout") }
+        finishPing("No pong")
+    }
     private val probe = object : Runnable {
         override fun run() {
             if (pending == null) sendPing(manual = false)
@@ -204,7 +209,8 @@ internal class CompanionLink(
         val device = target ?: return
         if (!foreground || !canPing) return
 
-        val ping = PendingPing(UUID.randomUUID().toString(), SystemClock.elapsedRealtime(), manual)
+        // The watch echoes this ID and uses the prefix to detect preview receipt support.
+        val ping = PendingPing(RECEIPT_PING_PREFIX + UUID.randomUUID(), SystemClock.elapsedRealtime(), manual)
         pending = ping
         if (manual) result = "Waiting for pong"
         handler.removeCallbacks(pingTimeout)
@@ -220,9 +226,15 @@ internal class CompanionLink(
             else -> null
         }
         if (previewRequest != null) {
-            val id = payload.substring(previewRequest.length)
-            if (id.length in 1..32 && id.all { it in '0'..'9' || it == '-' }) {
+            val fields = payload.substring(previewRequest.length).split(':', limit = 2)
+            if (fields.all { id -> id.length in 1..32 && id.all { it in '0'..'9' || it == '-' } }) {
+                val id = fields[0]
+                val receipt = fields.getOrNull(1)
                 val edge = if (previewRequest == PREVIEW_REQUEST) 64 else 32
+                Log.i(PREVIEW_TAG, "live id=$id event=request_received edge=$edge receipt=$receipt")
+                if (receipt != null && receipt != id && receipt == livePreviewId && livePreviewSend != null) {
+                    stopLivePreview("watch_received")
+                }
                 sendLivePreview(device, id, edge)
             }
             return
@@ -241,6 +253,7 @@ internal class CompanionLink(
                 val ping = pending ?: return
                 if (id != ping.id) return
                 val elapsed = SystemClock.elapsedRealtime() - ping.sentAt
+                Log.i(TAG, "heartbeat id=$id event=pong_received elapsed_ms=$elapsed")
                 if (elapsed >= TIMEOUT_MS) {
                     finishPing("No pong")
                     return
@@ -258,7 +271,19 @@ internal class CompanionLink(
     }
 
     private fun sendLivePreview(device: IQDevice, id: String, edge: Int) {
-        if (previewDeliveryPaused || !canSendPreview || !cameraReady()) return
+        val skipReason = when {
+            previewDeliveryPaused -> "delivery_paused"
+            !available -> "link_unavailable"
+            activeCapture != null -> "capture_active"
+            preview.running -> "probe_active"
+            livePreviewId != null -> "preview_in_progress"
+            !cameraReady() -> "camera_unavailable"
+            else -> null
+        }
+        if (skipReason != null) {
+            Log.i(PREVIEW_TAG, "live id=$id event=request_skipped reason=$skipReason active_id=$livePreviewId")
+            return
+        }
         livePreviewId = id
         handler.postDelayed(previewTimeout, TIMEOUT_MS)
         val started = SystemClock.elapsedRealtime()
@@ -333,6 +358,14 @@ internal class CompanionLink(
         control: Boolean = true,
         report: ((String) -> Unit)? = null,
     ): Job {
+        val heartbeat = when {
+            payload !is String -> null
+            payload.startsWith(PING) -> payload
+            payload.startsWith(ACK) -> payload.substringBeforeLast(':')
+            else -> null
+        }
+        val queuedAt = SystemClock.elapsedRealtime()
+        heartbeat?.let { Log.i(TAG, "heartbeat message=$it event=queued") }
         val listener = report?.let {
             ConnectIQ.IQSendMessageListener { _, _, status ->
                 handler.post { it(status.name) }
@@ -346,6 +379,10 @@ internal class CompanionLink(
                         if (!control && controlSends.get() > 0) {
                             false
                         } else {
+                            heartbeat?.let {
+                                Log.i(TAG, "heartbeat message=$it event=submitting queue_ms=" +
+                                    (SystemClock.elapsedRealtime() - queuedAt))
+                            }
                             sdk.sendMessage(device, watchApp, payload, listener, true)
                             true
                         }
