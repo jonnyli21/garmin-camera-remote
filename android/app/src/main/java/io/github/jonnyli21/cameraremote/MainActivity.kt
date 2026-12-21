@@ -121,7 +121,10 @@ class MainActivity : ComponentActivity() {
         link = CompanionLink(
             this, tethered,
             cameraReady = { foreground && viewfinder.ready && canSaveToGallery },
-            capture = viewfinder::capture,
+            capture = { id, onFinished ->
+                if (wifiCameraServer?.mode == WifiCameraMode.PREVIEW) viewfinder.cancelWifiFrame()
+                viewfinder.capture(id, onFinished)
+            },
             requestPreview = viewfinder::requestPreview,
             cancelPreview = viewfinder::cancelPreview,
             previewSettings = { previewSettings },
@@ -222,7 +225,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { stopWifiProbe("manual") }) { Text("Stop Wi-Fi probe") }
             }
             if (wifiProbeResult.isNotEmpty()) Text(wifiProbeResult)
-            SnapshotControls()
+            WifiCameraControls()
         }
         if (showPreviewSettings) {
             WatchPreviewSettingsDialog(previewSettings, ::savePreviewSettings) { showPreviewSettings = false }
@@ -230,7 +233,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SnapshotControls() {
+    private fun WifiCameraControls() {
         var configuring by remember { mutableStateOf(false) }
         val settings = snapshotSettings
         val server = wifiCameraServer
@@ -270,11 +273,11 @@ class MainActivity : ComponentActivity() {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 }
             }
-            TextButton(onClick = { saveSnapshotSettings() }) { Text("Save snapshot settings") }
+            TextButton(onClick = { saveWifiCameraSettings() }) { Text("Save Wi-Fi camera settings") }
             val addresses = WifiPreviewProbe.addresses(intent.getBooleanExtra("wifi_probe_loopback", false))
             for (address in addresses) {
                 for (mode in WifiCameraMode.entries) {
-                    TextButton(onClick = { saveSnapshotSettings(address, mode) },
+                    TextButton(onClick = { saveWifiCameraSettings(address, mode) },
                         enabled = settings.certificate != null && settings.hostname.isNotBlank() && viewfinder.ready) {
                         val label = if (mode == WifiCameraMode.PREVIEW) "experimental ${mode.label}" else mode.label
                         Text("Enable $label on ${address.hostAddress}")
@@ -288,7 +291,7 @@ class MainActivity : ComponentActivity() {
         if (snapshotResult.isNotEmpty()) Text(snapshotResult)
     }
 
-    private fun saveSnapshotSettings(address: InetAddress? = null, mode: WifiCameraMode = WifiCameraMode.SNAPSHOT) {
+    private fun saveWifiCameraSettings(address: InetAddress? = null, mode: WifiCameraMode = WifiCameraMode.SNAPSHOT) {
         if (!debuggable || !foreground || snapshotSetup != null || wifiCameraServer != null) return
         val settings = snapshotSettings.copy(hostname = snapshotSettings.hostname.trim().lowercase())
         if (address != null && settings.updateGoIp && (!GoIpSnapshotDns.supports(settings.hostname) ||
@@ -297,16 +300,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         snapshotResult = ""
-        snapshotProgress = "Saving snapshot settings"
+        snapshotProgress = "Saving Wi-Fi camera settings"
         snapshotSetup = lifecycleScope.launch {
-            var failure = "Could not save snapshot settings."
+            var failure = "Could not save Wi-Fi camera settings."
             try {
                 withContext(Dispatchers.IO) { snapshotStore.save(settings) }
                 if (savedSnapshotCertificate != settings.certificate) releaseSnapshotCertificate(savedSnapshotCertificate)
                 savedSnapshotCertificate = settings.certificate
                 snapshotSettings = settings
                 if (address == null) {
-                    snapshotResult = "Snapshot settings saved"
+                    snapshotResult = "Wi-Fi camera settings saved"
                     return@launch
                 }
                 failure = "Could not read the Wi-Fi camera certificate. Check the hostname, certificate and password."

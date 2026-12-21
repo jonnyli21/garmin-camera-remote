@@ -48,6 +48,7 @@ internal class WifiCameraServer(
     private val listener = (tls.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
         try {
             enabledProtocols = supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+            reuseAddress = true
             bind(InetSocketAddress(address, PORT))
         } catch (error: Exception) {
             close()

@@ -5,6 +5,18 @@ import Toybox.System;
 import Toybox.Time;
 import Toybox.WatchUi;
 
+class WifiCameraGrant {
+    var url as String;
+    var token as String;
+    var expiresAt as Number;
+
+    function initialize(endpoint as String, credential as String, expiration as Number) {
+        url = endpoint;
+        token = credential;
+        expiresAt = expiration;
+    }
+}
+
 class WifiSnapshot {
     private static const GRANT = "wifiSnapshotGrant";
     private static const REQUEST = "wifiSnapshotRequest";
@@ -28,14 +40,14 @@ class WifiSnapshot {
         }
         var grant = parseGrant(payload, prefix, 120);
         if (grant != null) {
-            Application.Storage.setValue(GRANT, grant);
+            Application.Storage.setValue(GRANT, [grant.url, grant.token, grant.expiresAt]);
             System.println("wifi snapshot event=provisioned");
             WatchUi.requestUpdate();
         }
         return true;
     }
 
-    static function parseGrant(payload as String, prefix as String, maxTtl as Number) as [String, String, Number] or Null {
+    static function parseGrant(payload as String, prefix as String, maxTtl as Number) as WifiCameraGrant? {
         var first = payload.find("|");
         if (first == null || first > prefix.length() + 267 || first <= prefix.length() + 14) {
             return null;
@@ -60,7 +72,7 @@ class WifiSnapshot {
             !charactersAllowed(ttl, "0123456789") || seconds == null || seconds < 1 || seconds > maxTtl) {
             return null;
         }
-        return [url, token, Time.now().value() + seconds];
+        return new WifiCameraGrant(url, token, Time.now().value() + seconds);
     }
 
     private static function charactersAllowed(value as String, allowed as String) as Boolean {

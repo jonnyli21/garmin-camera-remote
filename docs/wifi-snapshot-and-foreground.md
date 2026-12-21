@@ -4,7 +4,7 @@ The debug **Snapshot** action fetches one new 64-pixel Preview Frame within Garm
 
 The snapshot listener uses HTTPS on port 18766. The original HTTP probe on port 18765 serves synthetic frames. A snapshot session lasts two minutes and serves one frame. It closes when disabled, when Android leaves the foreground, or when the session expires. Start a fresh session for each successful snapshot.
 
-**Save snapshot settings** or enabling a session keeps the hostname, certificate selection, PKCS#12 password and optional GoIP settings across Android app restarts. Keep the selected certificate file on the phone. For a dedicated `.goip.de` hostname, enable **Update GoIP when enabling Snapshot** and enter its Routerliste credentials. When you select a phone interface and enable Snapshot, the app checks DNS and updates GoIP if its IPv4 record differs. The listener starts after DNS matches the selected address. An update needs Internet access from the phone and may take about a minute. [GoIP update API](https://www.goip.de/update-url.html)
+**Save Wi-Fi camera settings** or enabling a session keeps the hostname, certificate selection, PKCS#12 password and optional GoIP settings across Android app restarts. Keep the selected certificate file on the phone. For a dedicated `.goip.de` hostname, enable **Update GoIP when enabling Wi-Fi camera** and enter its Routerliste credentials. When you select a phone interface and enable a session, the app checks DNS and updates GoIP if its IPv4 record differs. The listener starts after DNS matches the selected address. An update needs Internet access from the phone and may take about a minute. [GoIP update API](https://www.goip.de/update-url.html)
 
 ## Issue the certificate from a Linux server
 

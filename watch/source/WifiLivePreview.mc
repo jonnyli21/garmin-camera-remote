@@ -4,15 +4,20 @@ import Toybox.System;
 import Toybox.Time;
 import Toybox.WatchUi;
 
+enum WifiPreviewError {
+    WIFI_PREVIEW_FAILED,
+    WIFI_PREVIEW_EXPIRED
+}
+
 class WifiLivePreview {
-    private var grant as Array? = null;
+    private var grant as WifiCameraGrant? = null;
     private var request as WifiPreview? = null;
     private var frame as LivePreviewFrame? = null;
     private var undrawnId as String? = null;
     private var sequence as Number = 0;
     private var requestedAt as Number? = null;
-    private var error as String = "";
-    private const EXPIRED = "Wi-Fi session expired";
+    private var error as WifiPreviewError? = null;
+    private var frameStale as Boolean = false;
     var active as Boolean = false;
 
     function provision(payload as String) as Boolean {
@@ -24,9 +29,9 @@ class WifiLivePreview {
         var next = WifiSnapshot.parseGrant(payload, prefix, 300);
         if (next != null) {
             var previous = grant;
-            if (previous == null || !(next[1] as String).equals(previous[1] as String)) {
+            if (previous == null || !next.token.equals(previous.token)) {
                 pause();
-                error = "";
+                error = null;
             }
             grant = next;
             System.println("wifi preview event=provisioned");
@@ -44,33 +49,35 @@ class WifiLivePreview {
     }
 
     function status() as String {
-        if (error.length() > 0) {
-            return error;
+        if (error == WIFI_PREVIEW_EXPIRED) {
+            return frameStale ? "Stale · Wi-Fi session expired" : "Wi-Fi session expired";
+        }
+        if (error == WIFI_PREVIEW_FAILED) {
+            return frameStale ? "Stale · Wi-Fi error · Tap to retry" : "Wi-Fi error";
         }
         if (active) {
+            if (frameStale) {
+                return "Stale · Connecting";
+            }
             return frame == null ? "Connecting to Wi-Fi" : "Wi-Fi · Tap to pause";
         }
-        return frame == null ? "" : "Tap to resume Wi-Fi";
+        return frameStale ? "Stale · Tap to resume Wi-Fi" : "";
     }
 
     function buttonLabel() as String {
         if (active) {
             return "Pause preview";
         }
-        return error.length() > 0 && !EXPIRED.equals(error) ? "Retry Wi-Fi" : "Show Wi-Fi preview";
-    }
-
-    function stale() as Boolean {
-        return frame != null && !active;
+        return error == WIFI_PREVIEW_FAILED ? "Retry Wi-Fi" : "Show Wi-Fi preview";
     }
 
     function toggle() as Void {
         if (active) {
             pause();
         } else if (expired()) {
-            fail(EXPIRED);
+            fail(WIFI_PREVIEW_EXPIRED);
         } else {
-            error = "";
+            error = null;
             active = true;
         }
         WatchUi.requestUpdate();
@@ -82,8 +89,8 @@ class WifiLivePreview {
             return;
         }
         if (expired()) {
-            if (!EXPIRED.equals(error)) {
-                fail(EXPIRED);
+            if (error != WIFI_PREVIEW_EXPIRED) {
+                fail(WIFI_PREVIEW_EXPIRED);
             }
             return;
         }
@@ -99,9 +106,9 @@ class WifiLivePreview {
         requestedAt = now;
         sequence++;
         var id = WifiPreview.runId() + "-" + sequence;
-        var run = new WifiPreview("live_preview", id, session[0] as String, method(:onFrame));
+        var run = new WifiPreview("live_preview", id, session.url, method(:onFrame));
         request = run;
-        run.startLivePreview(session[1] as String);
+        run.startLivePreview(session.token);
     }
 
     function onFrame(id as String, mode as String, result as String, verified as WifiVerifiedFrame?) as Void {
@@ -110,12 +117,13 @@ class WifiLivePreview {
         }
         request = null;
         if (expired()) {
-            fail(EXPIRED);
+            fail(WIFI_PREVIEW_EXPIRED);
         } else if (verified == null) {
             System.println("wifi preview id=" + id + " event=failed status=" + result);
-            fail(frame == null ? "Wi-Fi error" : "Wi-Fi error · Tap to retry");
+            fail(WIFI_PREVIEW_FAILED);
         } else {
             frame = verified.image;
+            frameStale = false;
             undrawnId = id;
             WatchUi.requestUpdate();
         }
@@ -149,22 +157,24 @@ class WifiLivePreview {
         grant = null;
         frame = null;
         undrawnId = null;
-        error = "";
+        error = null;
+        frameStale = false;
     }
 
     private function expired() as Boolean {
         var session = grant;
-        return session == null || Time.now().value() >= (session[2] as Number);
+        return session == null || Time.now().value() >= session.expiresAt;
     }
 
     private function pause() as Void {
         active = false;
+        frameStale = frame != null;
         cancelPending("paused");
     }
 
-    private function fail(message as String) as Void {
+    private function fail(reason as WifiPreviewError) as Void {
         pause();
-        error = message;
+        error = reason;
         WatchUi.requestUpdate();
     }
 }
