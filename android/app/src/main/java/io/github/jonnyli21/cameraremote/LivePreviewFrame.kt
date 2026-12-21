@@ -10,6 +10,7 @@ internal class LivePreviewFrame private constructor(
     private val pixels: ByteArray,
 ) {
     fun encode(): String = Base64.encodeToString(pixels, Base64.NO_WRAP)
+    fun checksum(): Int = pixels.sumOf { it.toInt() and 0xff }
 
     companion object {
         fun from(image: ImageProxy, edge: Int): LivePreviewFrame {

@@ -225,8 +225,17 @@ internal class CompanionLink(
         val device = target ?: return
         if (!foreground || !available) return
         send(device, "1:wifi-probe:$url") { status ->
-            Log.i("CameraRemoteWifi", "event=provision_sdk status=$status url=$url")
+            Log.i("CameraRemoteWifi", "event=provision_sdk status=$status")
             onResult("Address send: $status")
+        }
+    }
+
+    fun sendWifiSnapshotGrant(grant: String, onResult: (String) -> Unit) {
+        val device = target ?: return
+        if (!foreground || !available) return
+        send(device, grant) { status ->
+            Log.i("CameraRemoteWifi", "snapshot event=provision_sdk status=$status")
+            onResult("Snapshot session send: $status")
         }
     }
 

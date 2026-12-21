@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,11 +45,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import java.io.IOException
 import java.net.InetAddress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var link: CompanionLink
@@ -55,6 +64,13 @@ class MainActivity : ComponentActivity() {
     private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var wifiProbe by mutableStateOf<WifiPreviewProbe?>(null)
     private var wifiProbeResult by mutableStateOf("")
+    private var wifiSnapshot by mutableStateOf<WifiSnapshot?>(null)
+    private var snapshotResult by mutableStateOf("")
+    private var snapshotSetup by mutableStateOf<Job?>(null)
+    private var snapshotCertificate by mutableStateOf<Uri?>(null)
+    private val selectCertificate = registerForActivityResult(ActivityResultContracts.GetContent()) {
+        snapshotCertificate = it
+    }
     private var foreground = false
     private var hasCameraPermission by mutableStateOf(false)
     private var canRequestCameraPermission by mutableStateOf(true)
@@ -175,10 +191,86 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { stopWifiProbe("manual") }) { Text("Stop Wi-Fi probe") }
             }
             if (wifiProbeResult.isNotEmpty()) Text(wifiProbeResult)
+            SnapshotControls()
         }
         if (showPreviewSettings) {
             WatchPreviewSettingsDialog(previewSettings, ::savePreviewSettings) { showPreviewSettings = false }
         }
+    }
+
+    @Composable
+    private fun SnapshotControls() {
+        var configuring by remember { mutableStateOf(false) }
+        var hostname by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        val snapshot = wifiSnapshot
+        if (snapshot != null) {
+            Text("Wi-Fi snapshot enabled for up to 2 minutes")
+            TextButton(onClick = {
+                val grant = snapshot.grant()
+                if (grant == null) snapshotResult = "End this session and enable a new one"
+                else link.sendWifiSnapshotGrant(grant) { if (wifiSnapshot === snapshot) snapshotResult = it }
+            }, enabled = link.available) { Text("Send snapshot session to watch") }
+            TextButton(onClick = { stopWifiSnapshot("manual") }) { Text("Disable Wi-Fi snapshot") }
+        } else if (snapshotSetup != null) {
+            Text("Loading snapshot certificate")
+        } else if (configuring) {
+            OutlinedTextField(hostname, { hostname = it }, label = { Text("Local HTTPS hostname") }, singleLine = true)
+            TextButton(onClick = {
+                password = ""
+                selectCertificate.launch("*/*")
+            }) { Text(if (snapshotCertificate == null) "Choose PKCS#12 certificate" else "Replace PKCS#12 certificate") }
+            OutlinedTextField(password, { password = it }, label = { Text("PKCS#12 password") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation())
+            val addresses = WifiPreviewProbe.addresses(intent.getBooleanExtra("wifi_probe_loopback", false))
+            for (address in addresses) {
+                TextButton(onClick = {
+                    val certificate = snapshotCertificate ?: return@TextButton
+                    startWifiSnapshot(address, hostname.trim().lowercase(), certificate, password.toCharArray())
+                    password = ""
+                }, enabled = snapshotCertificate != null && hostname.isNotBlank() && viewfinder.ready) {
+                    Text("Enable Wi-Fi snapshot on ${address.hostAddress}")
+                }
+            }
+            if (addresses.isEmpty()) Text("Join an IPv4 Wi-Fi network to enable the snapshot")
+        } else {
+            TextButton(onClick = { configuring = true }) { Text("Configure Wi-Fi snapshot") }
+        }
+        if (snapshotResult.isNotEmpty()) Text(snapshotResult)
+    }
+
+    private fun startWifiSnapshot(address: InetAddress, hostname: String, certificate: Uri, password: CharArray) {
+        if (!debuggable || !foreground || snapshotSetup != null || wifiSnapshot != null) {
+            password.fill('\u0000')
+            return
+        }
+        snapshotResult = ""
+        snapshotSetup = lifecycleScope.launch {
+            try {
+                val tls = withContext(Dispatchers.IO) {
+                    val input = contentResolver.openInputStream(certificate) ?: throw IOException("Certificate unavailable")
+                    input.use { WifiSnapshot.tls(it, password, hostname) }
+                }
+                wifiSnapshot = WifiSnapshot(address, hostname, tls, viewfinder::requestSnapshot, viewfinder::cancelSnapshot) {
+                    stopWifiSnapshot("expired")
+                    snapshotResult = "Wi-Fi snapshot session expired"
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                snapshotResult = "Could not enable Wi-Fi snapshot. Check the hostname, certificate, password and interface."
+            } finally {
+                password.fill('\u0000')
+                snapshotSetup = null
+            }
+        }
+    }
+
+    private fun stopWifiSnapshot(reason: String) {
+        snapshotSetup?.cancel()
+        wifiSnapshot?.stop(reason)
+        wifiSnapshot = null
+        snapshotResult = ""
     }
 
     private fun savePreviewSettings(settings: WatchPreviewSettings) {
@@ -265,6 +357,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         stopWifiProbe("activity_paused")
+        stopWifiSnapshot("activity_paused")
         foreground = false
         viewfinder.stop()
         link.pause()

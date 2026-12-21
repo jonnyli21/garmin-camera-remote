@@ -54,6 +54,7 @@ internal class PhoneViewfinder(
     private var cameraInfo: CameraInfo? = null
     private var previewRotation = 0
     private var previewRequested: PreviewRequest? = null
+    private var snapshotRequested: ((LivePreviewFrame?) -> Unit)? = null
     private var cameraState: LiveData<CameraState>? = null
     private val cameraObserver = Observer<CameraState> { updateState() }
     private val streamObserver = Observer<PreviewView.StreamState> { updateState() }
@@ -102,20 +103,30 @@ internal class PhoneViewfinder(
                 } else null
                 analysis = analyzer
                 analyzer?.setAnalyzer(ContextCompat.getMainExecutor(activity)) { image ->
+                    val upright = analysis === analyzer && image.imageInfo.rotationDegrees == previewRotation
                     val request = previewRequested?.takeIf {
-                        analysis === analyzer && image.imageInfo.rotationDegrees == previewRotation
+                        upright
                     }
-                    val frame = try {
-                        if (request == null) null else LivePreviewFrame.from(image, request.edge)
-                    } catch (error: RuntimeException) {
-                        Log.w("CameraRemotePreview", "Could not read the camera frame", error)
-                        null
+                    val snapshot = snapshotRequested?.takeIf { upright }
+                    val previewFrame: LivePreviewFrame?
+                    val snapshotFrame: LivePreviewFrame?
+                    try {
+                        previewFrame = request?.let { encodeFrame(image, it.edge) }
+                        snapshotFrame = when {
+                            snapshot == null -> null
+                            request?.edge == PreviewSize.DETAIL.edge -> previewFrame
+                            else -> encodeFrame(image, PreviewSize.DETAIL.edge)
+                        }
                     } finally {
                         image.close()
                     }
                     if (request != null) {
                         previewRequested = null
-                        request.complete(frame)
+                        request.complete(previewFrame)
+                    }
+                    if (snapshot != null) {
+                        snapshotRequested = null
+                        snapshot(snapshotFrame)
                     }
                 }
                 // Frame the rear camera at 4:3 in landscape and 3:4 in portrait.
@@ -157,6 +168,8 @@ internal class PhoneViewfinder(
         cameraState = null
         cameraInfo = null
         previewRequested = null
+        snapshotRequested?.invoke(null)
+        snapshotRequested = null
         analysis?.clearAnalyzer()
         provider?.unbind(*listOfNotNull(previewUseCase, imageCapture, analysis).toTypedArray())
         previewUseCase = null
@@ -166,16 +179,34 @@ internal class PhoneViewfinder(
     }
 
     fun requestPreview(edge: Int, onFrame: (LivePreviewFrame?) -> Unit) {
+        if (prepareAnalysis()) previewRequested = PreviewRequest(edge, onFrame) else onFrame(null)
+    }
+
+    fun requestSnapshot(onFrame: (LivePreviewFrame?) -> Unit) {
+        if (prepareAnalysis()) snapshotRequested = onFrame else onFrame(null)
+    }
+
+    fun cancelSnapshot() {
+        snapshotRequested = null
+    }
+
+    private fun prepareAnalysis(): Boolean {
         val analyzer = analysis
         val display = previewView?.display
         val info = cameraInfo
-        if (!ready || analyzer == null || display == null || info == null) {
-            onFrame(null)
-            return
-        }
+        if (!ready || analyzer == null || display == null || info == null) return false
         previewRotation = info.getSensorRotationDegrees(display.rotation)
         analyzer.targetRotation = display.rotation
-        previewRequested = PreviewRequest(edge, onFrame)
+        return true
+    }
+
+    private fun encodeFrame(image: androidx.camera.core.ImageProxy, edge: Int): LivePreviewFrame? {
+        return try {
+            LivePreviewFrame.from(image, edge)
+        } catch (error: RuntimeException) {
+            Log.w("CameraRemotePreview", "Could not read the camera frame", error)
+            null
+        }
     }
 
     fun cancelPreview() {

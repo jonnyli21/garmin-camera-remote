@@ -2,6 +2,9 @@ import Toybox.Application;
 import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.System;
+import Toybox.Time;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 class CameraRemoteApp extends Application.AppBase {
@@ -35,6 +38,11 @@ class CameraRemoteView extends WatchUi.View {
     private var pingY as Number = 0;
     private var previewY as Number = 0;
     private var link as CompanionLink = new CompanionLink();
+    private var foregroundTest as WifiForeground = new WifiForeground();
+    private var snapshot as LivePreviewFrame? = null;
+    private var snapshotId as String? = null;
+    private var snapshotStatus as String = "";
+    private var syncWait as Timer.Timer = new Timer.Timer();
 
     function initialize() {
         View.initialize();
@@ -50,10 +58,111 @@ class CameraRemoteView extends WatchUi.View {
 
     function onShow() as Void {
         link.start();
+        resumeWifiResult();
+        if (WifiSnapshot.pending() || waitingForWarmup()) {
+            syncWait.start(method(:checkSyncWait), 1000, true);
+        }
     }
 
     function onHide() as Void {
+        syncWait.stop();
+        foregroundTest.stop("view_closed");
         link.stop();
+    }
+
+    private function resumeWifiResult() as Void {
+        var result = WifiSnapshot.takeResult();
+        if (result != null) {
+            var stored = result.size() == 5 ?
+                WifiVerifiedFrame.restore(result[2] as Number, result[3] as Number, result[4] as String) : null;
+            snapshot = stored == null ? null : stored.image;
+            snapshotId = snapshot == null ? null : result[0] as String;
+            snapshotStatus = snapshot == null ? "Snapshot: " + (result[1] as String) : "Snapshot";
+        }
+        var warmup = Application.Storage.getValue("wifiForegroundWarmupResult") as Array?;
+        if (warmup == null) {
+            return;
+        }
+        Application.Storage.deleteValue("wifiForegroundWarmupResult");
+        var url = WifiPreview.endpoint();
+        if (url != null && true.equals(warmup[3] as Boolean) && Time.now().value() - (warmup[2] as Number) <= 30) {
+            foregroundTest.start(url, "after_sync", warmup[0] as String);
+        } else {
+            foregroundTest.status = true.equals(warmup[3] as Boolean) ? "Sync window expired" : "Sync: " + (warmup[1] as String);
+        }
+    }
+
+    private function waitingForWarmup() as Boolean {
+        return true.equals(Application.Storage.getValue("wifiForegroundWarmup"));
+    }
+
+    function checkSyncWait() as Void {
+        if (WifiSnapshot.pendingExpired()) {
+            cancelSnapshot("Snapshot: sync timed out");
+        }
+        var requested = Application.Storage.getValue("wifiProbeSyncRequestedAt") as Number?;
+        if (waitingForWarmup() && (requested == null || System.getTimer() - requested >= 20000 ||
+            System.getTimer() < requested)) {
+            cancelWarmup("Sync timed out");
+        }
+        if (!WifiSnapshot.pending() && !waitingForWarmup()) {
+            syncWait.stop();
+        }
+    }
+
+    private function cancelSnapshot(status as String) as Void {
+        var request = WifiSnapshot.takeRequest();
+        if (request != null) {
+            System.println("wifi snapshot id=" + (request[0] as String) + " event=sync_wait_ended status=" + status);
+        }
+        snapshotStatus = status;
+        WatchUi.requestUpdate();
+    }
+
+    private function cancelWarmup(status as String) as Void {
+        WifiPreview.logPendingSync("warmup_wait_ended");
+        Application.Storage.deleteValue("wifiForegroundWarmup");
+        Application.Storage.deleteValue("wifiProbeSyncRun");
+        Application.Storage.deleteValue("wifiProbeSyncBatch");
+        Application.Storage.deleteValue("wifiProbeSyncRequestedAt");
+        foregroundTest.status = status;
+        WatchUi.requestUpdate();
+    }
+
+    function startForeground(sync as Boolean) as Void {
+        var url = WifiPreview.endpoint();
+        if (url == null) {
+            return;
+        }
+        clearSnapshot();
+        foregroundTest.dismiss();
+        if (sync) {
+            foregroundTest.status = "Waiting for Wi-Fi sync";
+            syncWait.start(method(:checkSyncWait), 1000, true);
+            WifiPreview.queueSync(false, true);
+        } else {
+            foregroundTest.start(url, "cold", null);
+        }
+    }
+
+    private function clearSnapshot() as Void {
+        snapshot = null;
+        snapshotId = null;
+        snapshotStatus = "";
+    }
+
+    private function drawSnapshot(dc as Dc, x as Number, y as Number, size as Number) as Boolean {
+        var image = snapshot;
+        if (image == null) {
+            return false;
+        }
+        paintLivePreview(dc, x, y, image, size);
+        if (snapshotId != null) {
+            System.println("wifi snapshot id=" + snapshotId + " event=rendered width=" + image.width +
+                " height=" + image.height + WifiPreview.connectionState());
+            snapshotId = null;
+        }
+        return true;
     }
 
     function onUpdate(dc as Dc) as Void {
@@ -61,11 +170,14 @@ class CameraRemoteView extends WatchUi.View {
         dc.clear();
         var previewSize = link.livePreview.DISPLAY_SIZE;
         var previewX = centerX - previewSize / 2;
-        var showProbe = link.preview.hasFrame();
+        var wifiImage = foregroundTest.draw(dc, previewX, previewY, previewSize) ||
+            drawSnapshot(dc, previewX, previewY, previewSize);
+        var wifiDisplay = wifiImage || foregroundTest.active() || waitingForWarmup() || WifiSnapshot.pending();
+        var showProbe = !wifiDisplay && link.preview.hasFrame();
         if (showProbe) {
             link.preview.draw(dc, previewX, previewY);
         }
-        var shown = !showProbe && link.livePreview.draw(dc, previewX, previewY);
+        var shown = !wifiDisplay && !showProbe && link.livePreview.draw(dc, previewX, previewY);
         var enabled = link.canCapture();
         dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(centerX, centerY, radius);
@@ -88,7 +200,11 @@ class CameraRemoteView extends WatchUi.View {
         dc.drawText(centerX, pingY, Graphics.FONT_XTINY,
             link.result.length() == 0 ? "Ping phone" : link.result, Graphics.TEXT_JUSTIFY_CENTER);
         var previewStatus = link.livePreview.status();
-        if (showProbe) {
+        if (wifiDisplay) {
+            var wifiStatus = snapshotStatus.length() > 0 ? snapshotStatus : foregroundTest.status;
+            dc.drawText(centerX, previewY + (wifiImage ? previewSize : previewSize / 2), Graphics.FONT_XTINY,
+                wifiStatus, Graphics.TEXT_JUSTIFY_CENTER);
+        } else if (showProbe) {
             dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
                 link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
         } else if (shown) {
@@ -98,10 +214,19 @@ class CameraRemoteView extends WatchUi.View {
             drawPreviewButton(dc, enabled || link.livePreview.active);
         }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        if (!wifiDisplay && (snapshotStatus.length() > 0 || foregroundTest.status.length() > 0)) {
+            dc.drawText(centerX, previewY + previewSize + 21, Graphics.FONT_XTINY,
+                snapshotStatus.length() > 0 ? snapshotStatus : foregroundTest.status, Graphics.TEXT_JUSTIFY_CENTER);
+        }
         dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
             Graphics.TEXT_JUSTIFY_CENTER);
         if (WifiPreview.endpoint() != null) {
-            drawWifiProbeButton(dc, centerX / 2, centerY, 102, 42, "Wi-Fi test", true);
+            drawWifiProbeButton(dc, centerX / 2, centerY, 102, 42,
+                foregroundTest.active() || waitingForWarmup() ? "Stop test" : "Wi-Fi test", !WifiSnapshot.pending());
+        }
+        if (WifiSnapshot.hasGrant() || WifiSnapshot.pending()) {
+            drawWifiProbeButton(dc, centerX * 3 / 2, centerY, 102, 42,
+                WifiSnapshot.pending() ? "Cancel" : "Snapshot", !foregroundTest.active() && !waitingForWarmup());
         }
     }
 
@@ -136,12 +261,37 @@ class CameraRemoteView extends WatchUi.View {
             pressShutter();
         } else if (offsetX.abs() <= radius && y >= pingY && y < pingY + 24) {
             link.ping();
-        } else if (hitsPreview(offsetX.abs(), y)) {
-            link.togglePreview();
         } else if ((x - centerX / 2).abs() <= 51 && offsetY.abs() <= 21 &&
-                   WifiPreview.endpoint() != null) {
-            var probeView = new WifiPreviewView();
-            WatchUi.pushView(probeView, new WifiPreviewInput(probeView), WatchUi.SLIDE_IMMEDIATE);
+                   WifiPreview.endpoint() != null && !WifiSnapshot.pending()) {
+            if (foregroundTest.active()) {
+                foregroundTest.stop("stopped");
+            } else if (waitingForWarmup()) {
+                cancelWarmup("Sync cancelled");
+            } else {
+                var probeView = new WifiPreviewView(method(:startForeground));
+                WatchUi.pushView(probeView, new WifiPreviewInput(probeView), WatchUi.SLIDE_IMMEDIATE);
+            }
+        } else if ((x - centerX * 3 / 2).abs() <= 51 && offsetY.abs() <= 21 &&
+                   !foregroundTest.active() && !waitingForWarmup()) {
+            if (WifiSnapshot.pending()) {
+                cancelSnapshot("Snapshot cancelled");
+            } else if (WifiSnapshot.hasGrant()) {
+                foregroundTest.dismiss();
+                clearSnapshot();
+                snapshotStatus = "Waiting for snapshot sync";
+                syncWait.start(method(:checkSyncWait), 1000, true);
+                WifiSnapshot.request();
+                WatchUi.requestUpdate();
+            }
+        } else if (!foregroundTest.active() && !waitingForWarmup() && !WifiSnapshot.pending() &&
+                   (snapshot != null || foregroundTest.hasFrame()) &&
+                   offsetX.abs() <= link.livePreview.DISPLAY_SIZE / 2 && y >= previewY &&
+                   y <= previewY + link.livePreview.DISPLAY_SIZE + 20) {
+            clearSnapshot();
+            foregroundTest.dismiss();
+        } else if (!foregroundTest.active() && !waitingForWarmup() && !WifiSnapshot.pending() &&
+                   hitsPreview(offsetX.abs(), y)) {
+            link.togglePreview();
         }
     }
 

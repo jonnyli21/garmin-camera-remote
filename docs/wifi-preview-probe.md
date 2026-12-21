@@ -1,5 +1,7 @@
 # Venu 2 Wi-Fi Preview Frame probe
 
+For the debug Snapshot action and the two-minute foreground test, follow the [current test procedure](wifi-snapshot-and-foreground.md). The earlier 30-second foreground procedure describes the previous build.
+
 The Venu 2 supports Connect IQ Wi-Fi bulk downloads in a system sync screen. Direct requests to Android on a LAN without Internet access and sustained Wi-Fi requests from the normal watch app view both need physical verification. The [offline ADR](adr/0001-require-offline-camera-control.md) requires the Remote Shutter and any shipped preview to work with Bluetooth on and Wi-Fi and mobile data off after setup. Any Wi-Fi path would be an optional enhancement to that Bluetooth path. [Garmin bulk download guide](https://developer.garmin.com/connect-iq/core-topics/downloading-content/) · [Garmin Wi-Fi API announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-3-1-connects-you-to-the-world)
 
 ## What Garmin documents

@@ -210,7 +210,7 @@ class CompanionLink {
         if (!(payload instanceof String)) {
             return;
         }
-        if (WifiPreview.provision(payload)) {
+        if (WifiSnapshot.provision(payload) || WifiPreview.provision(payload)) {
             return;
         }
         if (receiveAck(payload) || receiveOutcome(payload) || livePreview.receive(payload)) {

@@ -59,7 +59,7 @@ internal class WifiPreviewProbe(address: InetAddress) {
         val connection = "connection=$connectionId peer=${socket.inetAddress.hostAddress} peer_port=${socket.port}"
         Log.i(TAG, "event=accepted $connection")
         val request = try {
-            readRequest(socket)
+            readWifiRequest(socket)
         } catch (error: IOException) {
             Log.i(TAG, "event=read_error $connection type=${error.javaClass.simpleName} " +
                 "elapsed_ms=${SystemClock.elapsedRealtime() - started}")
@@ -91,36 +91,16 @@ internal class WifiPreviewProbe(address: InetAddress) {
                     .put("pixels", Base64.getEncoder().encodeToString(packed))
             }
         }
-        val body = json.toString().toByteArray(Charsets.UTF_8)
-        val header = "HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
-            "Cache-Control: no-store\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        val bytes: Int
         try {
-            socket.getOutputStream().apply {
-                write(header.toByteArray(Charsets.US_ASCII))
-                write(body)
-                flush()
-            }
+            bytes = writeWifiResponse(socket, status, json)
         } catch (error: IOException) {
             Log.i(TAG, "event=write_error $connection id=$id route=$route type=${error.javaClass.simpleName} " +
                 "elapsed_ms=${SystemClock.elapsedRealtime() - started}")
             return
         }
         Log.i(TAG, "event=response id=$id route=$route code=${status.take(3)} " +
-            "$connection bytes=${body.size} checksum=$checksum elapsed_ms=${SystemClock.elapsedRealtime() - started}")
-    }
-
-    private fun readRequest(socket: Socket): String {
-        val input = socket.getInputStream().buffered()
-        val deadline = SystemClock.elapsedRealtime() + 2000
-        val request = StringBuilder()
-        while (request.length < 8192) {
-            socket.soTimeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1).toInt()
-            val next = input.read()
-            if (next == -1 || SystemClock.elapsedRealtime() >= deadline) break
-            request.append(next.toChar())
-            if (request.endsWith("\r\n\r\n")) return request.toString()
-        }
-        throw IOException("Incomplete HTTP header")
+            "$connection bytes=$bytes checksum=$checksum elapsed_ms=${SystemClock.elapsedRealtime() - started}")
     }
 
     companion object {
@@ -136,4 +116,30 @@ internal class WifiPreviewProbe(address: InetAddress) {
                 .filter { it is Inet4Address && it.isSiteLocalAddress }
         }
     }
+}
+
+internal fun readWifiRequest(socket: Socket): String {
+    val input = socket.getInputStream().buffered()
+    val deadline = SystemClock.elapsedRealtime() + 2000
+    val request = StringBuilder()
+    while (request.length < 8192) {
+        socket.soTimeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1).toInt()
+        val next = input.read()
+        if (next == -1 || SystemClock.elapsedRealtime() >= deadline) break
+        request.append(next.toChar())
+        if (request.endsWith("\r\n\r\n")) return request.toString()
+    }
+    throw IOException("Incomplete HTTP header")
+}
+
+internal fun writeWifiResponse(socket: Socket, status: String, json: JSONObject): Int {
+    val body = json.toString().toByteArray(Charsets.UTF_8)
+    val header = "HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
+        "Cache-Control: no-store\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+    socket.getOutputStream().apply {
+        write(header.toByteArray(Charsets.US_ASCII))
+        write(body)
+        flush()
+    }
+    return body.size
 }
