@@ -53,7 +53,8 @@ class WifiPreview {
     static function logPendingSync(event as String) as Void {
         var pending = Application.Storage.getValue("wifiProbeSyncRun") as String?;
         if (pending != null) {
-            System.println("wifi probe id=" + pending + " mode=sync event=" + event + connectionState());
+            var mode = true.equals(Application.Storage.getValue("wifiProbeSyncBatch")) ? "sync_series" : "sync";
+            System.println("wifi probe id=" + pending + " mode=" + mode + " event=" + event + connectionState());
         }
     }
 
@@ -61,6 +62,7 @@ class WifiPreview {
     private var id as String;
     private var url as String;
     private var done as Method;
+    private var verbose as Boolean;
     private var timeout as Timer.Timer = new Timer.Timer();
     private var active as Boolean = false;
     private var started as Number = 0;
@@ -72,6 +74,7 @@ class WifiPreview {
         id = run;
         url = endpointUrl;
         done = onDone;
+        verbose = !"sync_series".equals(mode);
     }
 
     function start(firstRoute as String) as Void {
@@ -83,7 +86,9 @@ class WifiPreview {
     private function request(path as String) as Void {
         route = path;
         started = System.getTimer();
-        log("event=request route=" + route + " url=" + url + connectionState());
+        if (verbose) {
+            log("event=request route=" + route + " url=" + url + connectionState());
+        }
         try {
             timeout.start(method(:onTimeout), 15000, false);
             Communications.makeWebRequest(url + "/" + route, { "id" => id }, {
@@ -101,8 +106,10 @@ class WifiPreview {
             return;
         }
         timeout.stop();
-        log("event=response route=" + route + " code=" + code + " elapsed_ms=" +
-            (System.getTimer() - started) + connectionState());
+        if (verbose) {
+            log("event=response route=" + route + " code=" + code + " elapsed_ms=" +
+                (System.getTimer() - started) + connectionState());
+        }
         if (code != 200) {
             finish(route + " code " + code, null);
             return;
@@ -125,7 +132,9 @@ class WifiPreview {
         for (var index = 0; index < pixels.size(); index++) {
             sum += pixels[index];
         }
-        log("event=frame packed_bytes=" + pixels.size() + " checksum=" + sum);
+        if (verbose) {
+            log("event=frame packed_bytes=" + pixels.size() + " checksum=" + sum);
+        }
         if (!sum.equals(data["checksum"] as Object?)) {
             finish("Checksum mismatch", null);
             return;
@@ -149,7 +158,9 @@ class WifiPreview {
     private function finish(status as String, encoded as String?) as Void {
         active = false;
         timeout.stop();
-        log("event=finished status=" + status + " elapsed_ms=" + (System.getTimer() - runStarted));
+        if (verbose) {
+            log("event=finished status=" + status + " elapsed_ms=" + (System.getTimer() - runStarted));
+        }
         done.invoke(id, mode, status, encoded);
     }
 
@@ -159,7 +170,21 @@ class WifiPreview {
 }
 
 class WifiPreviewSync extends Communications.SyncDelegate {
+    private const BATCH_DURATION_MS = 30000;
+    private const BATCH_CHECKPOINT_MS = 5000;
     private var probe as WifiPreview? = null;
+    private var batchTimer as Timer.Timer = new Timer.Timer();
+    private var batchId as String? = null;
+    private var batchUrl as String = "";
+    private var batchStarted as Number = 0;
+    private var batchStartupMs as Number = -1;
+    private var nextCheckpointMs as Number = 0;
+    private var batchSent as Number = 0;
+    private var batchVerified as Number = 0;
+    private var firstVerifiedMs as Number = -1;
+    private var lastVerifiedMs as Number = -1;
+    private var maxFrameGapMs as Number = 0;
+    private var batchPixels as String? = null;
 
     function initialize() {
         SyncDelegate.initialize();
@@ -171,21 +196,47 @@ class WifiPreviewSync extends Communications.SyncDelegate {
     }
 
     function onStartSync() as Void {
+        var enteredAt = System.getTimer();
         var id = Application.Storage.getValue("wifiProbeSyncRun") as String?;
+        var batch = true.equals(Application.Storage.getValue("wifiProbeSyncBatch"));
+        var requestedAt = Application.Storage.getValue("wifiProbeSyncRequestedAt") as Number?;
         Application.Storage.deleteValue("wifiProbeSyncRun");
+        Application.Storage.deleteValue("wifiProbeSyncBatch");
+        Application.Storage.deleteValue("wifiProbeSyncRequestedAt");
         var url = WifiPreview.endpoint();
         if (id == null || url == null) {
             Communications.notifySyncComplete("Wi-Fi probe not configured");
             return;
         }
-        System.println("wifi probe id=" + id + " mode=sync event=sync_started" + WifiPreview.connectionState());
+        var mode = batch ? "sync_series" : "sync";
+        System.println("wifi probe id=" + id + " mode=" + mode + " event=sync_started" + WifiPreview.connectionState());
         Communications.notifySyncProgress(0);
+        if (batch) {
+            batchId = id;
+            batchUrl = url;
+            batchStarted = System.getTimer();
+            batchStartupMs = requestedAt == null ? -1 : enteredAt - requestedAt;
+            nextCheckpointMs = 0;
+            batchSent = 0;
+            batchVerified = 0;
+            firstVerifiedMs = -1;
+            lastVerifiedMs = -1;
+            maxFrameGapMs = 0;
+            batchPixels = null;
+            batchTimer.start(method(:onBatchDeadline), BATCH_DURATION_MS, false);
+            requestBatchFrame(id);
+            return;
+        }
         var run = new WifiPreview("sync", id, url, method(:onDone));
         probe = run;
         run.start("health");
     }
 
     function onStopSync() as Void {
+        if (batchId != null) {
+            finishBatch("cancelled", null);
+            return;
+        }
         var run = probe;
         if (run != null) {
             run.cancel("Sync cancelled");
@@ -199,6 +250,78 @@ class WifiPreviewSync extends Communications.SyncDelegate {
             Communications.notifySyncProgress(100);
         }
         Communications.notifySyncComplete(pixels == null ? status : null);
+    }
+
+    private function requestBatchFrame(id as String) as Void {
+        batchSent++;
+        var run = new WifiPreview("sync_series", id + "-" + batchSent, batchUrl, method(:onBatchFrame));
+        probe = run;
+        run.start("frame");
+    }
+
+    function onBatchFrame(id as String, mode as String, status as String, pixels as String?) as Void {
+        var runId = batchId;
+        if (runId == null) {
+            return;
+        }
+        probe = null;
+        if (pixels == null) {
+            finishBatch("failed", status);
+            return;
+        }
+        batchPixels = pixels;
+        batchVerified++;
+        var elapsed = System.getTimer() - batchStarted;
+        if (batchVerified == 1) {
+            firstVerifiedMs = elapsed;
+        } else if (elapsed - lastVerifiedMs > maxFrameGapMs) {
+            maxFrameGapMs = elapsed - lastVerifiedMs;
+        }
+        lastVerifiedMs = elapsed;
+        if (elapsed >= nextCheckpointMs) {
+            System.println("wifi probe id=" + id + " mode=sync_series event=batch_checkpoint" +
+                " elapsed_ms=" + elapsed + " verified=" + batchVerified + WifiPreview.connectionState());
+            nextCheckpointMs = (elapsed / BATCH_CHECKPOINT_MS + 1) * BATCH_CHECKPOINT_MS;
+        }
+        if (lastVerifiedMs >= BATCH_DURATION_MS) {
+            onBatchDeadline();
+            return;
+        }
+        Communications.notifySyncProgress(lastVerifiedMs * 100 / BATCH_DURATION_MS);
+        requestBatchFrame(runId);
+    }
+
+    function onBatchDeadline() as Void {
+        finishBatch("deadline", batchVerified == 0 ? "No frames verified" : null);
+    }
+
+    private function finishBatch(reason as String, error as String?) as Void {
+        var id = batchId;
+        if (id == null) {
+            return;
+        }
+        batchId = null;
+        batchTimer.stop();
+        var run = probe;
+        probe = null;
+        if (run != null) {
+            run.cancel("Sync batch ended");
+        }
+        var result = batchVerified + "/" + batchSent + " verified";
+        var status = result + " - " + reason;
+        var detail = error == null ? "" : " error=" + error;
+        var summary = "wifi probe id=" + id + " mode=sync_series event=batch_finished reason=" + reason +
+            " startup_ms=" + batchStartupMs + " elapsed_ms=" + (System.getTimer() - batchStarted) + " sent=" + batchSent +
+            " verified=" + batchVerified + " first_verified_ms=" + firstVerifiedMs +
+            " last_verified_ms=" + lastVerifiedMs + " max_frame_gap_ms=" + maxFrameGapMs +
+            " pending=" + (run != null) + WifiPreview.connectionState() + detail;
+        Application.Storage.setValue("wifiProbeBatchSummary", summary);
+        System.println(summary);
+        Application.Storage.setValue("wifiProbeSyncResult", [id, status, batchPixels, "sync_series"]);
+        if ("deadline".equals(reason) && error == null) {
+            Communications.notifySyncProgress(100);
+        }
+        Communications.notifySyncComplete(error);
     }
 }
 
@@ -239,12 +362,17 @@ class WifiPreviewView extends WatchUi.View {
 
     function onShow() as Void {
         WifiPreview.logPendingSync("view_opened_with_pending_sync");
+        var summary = Application.Storage.getValue("wifiProbeBatchSummary") as String?;
+        if (summary != null) {
+            System.println(summary + " replay=true");
+        }
         var result = Application.Storage.getValue("wifiProbeSyncResult");
-        if (result instanceof Array && result.size() == 3) {
+        if (result instanceof Array && (result.size() == 3 || result.size() == 4)) {
             Application.Storage.deleteValue("wifiProbeSyncResult");
-            System.println("wifi probe id=" + result[0] + " mode=sync event=sync_result_opened" +
+            var testMode = result.size() == 4 ? result[3] as String : "sync";
+            System.println("wifi probe id=" + result[0] + " mode=" + testMode + " event=sync_result_opened" +
                 WifiPreview.connectionState());
-            onDone(result[0] as String, "sync", result[1] as String, result[2] as String?);
+            onDone(result[0] as String, testMode, result[1] as String, result[2] as String?);
         }
     }
 
@@ -264,7 +392,8 @@ class WifiPreviewView extends WatchUi.View {
         dc.clear();
         var idle = probe == null && seriesId == null;
         drawWifiProbeButton(dc, centerX, height * 18 / 100, BUTTON_WIDTH, BUTTON_HEIGHT, "Foreground test", idle);
-        drawWifiProbeButton(dc, centerX, height * 30 / 100, BUTTON_WIDTH, BUTTON_HEIGHT, "Sync test", idle);
+        drawWifiProbeButton(dc, centerX - 55, height * 30 / 100, 100, BUTTON_HEIGHT, "Sync test", idle);
+        drawWifiProbeButton(dc, centerX + 55, height * 30 / 100, 100, BUTTON_HEIGHT, "Sync 30 s", idle);
         drawWifiProbeButton(dc, centerX - 55, height * 42 / 100, 146, BUTTON_HEIGHT,
             seriesId == null ? "Run 30 s" : "Stop test", idle || seriesId != null);
         drawWifiProbeButton(dc, centerX + 78, height * 42 / 100, 102, BUTTON_HEIGHT,
@@ -318,10 +447,19 @@ class WifiPreviewView extends WatchUi.View {
             probe = run;
             WatchUi.requestUpdate();
             run.start("health");
-        } else if ((y - height * 30 / 100).abs() <= BUTTON_HEIGHT / 2) {
+        } else if ((y - height * 30 / 100).abs() <= BUTTON_HEIGHT / 2 &&
+                   (x - centerX).abs() >= 5 && (x - centerX).abs() <= 105) {
+            var batch = x > centerX;
+            var syncMode = batch ? "sync_series" : "sync";
             WifiPreview.logPendingSync("pending_sync_replaced");
+            Application.Storage.deleteValue("wifiProbeSyncResult");
+            if (batch) {
+                Application.Storage.deleteValue("wifiProbeBatchSummary");
+            }
+            Application.Storage.setValue("wifiProbeSyncBatch", batch);
+            Application.Storage.setValue("wifiProbeSyncRequestedAt", System.getTimer());
             Application.Storage.setValue("wifiProbeSyncRun", id);
-            System.println("wifi probe id=" + id + " mode=sync event=sync_requested url=" + url +
+            System.println("wifi probe id=" + id + " mode=" + syncMode + " event=sync_requested url=" + url +
                 WifiPreview.connectionState());
             Communications.startSync();
         }

@@ -5,6 +5,8 @@ import Toybox.Lang;
 import Toybox.WatchUi;
 
 class CameraRemoteApp extends Application.AppBase {
+    private var wifiSync as WifiPreviewSync? = null;
+
     function initialize() {
         AppBase.initialize();
     }
@@ -16,7 +18,10 @@ class CameraRemoteApp extends Application.AppBase {
 
     function getSyncDelegate() as Communications.SyncDelegate? {
         WifiPreview.logPendingSync("sync_delegate_requested");
-        return new WifiPreviewSync();
+        if (wifiSync == null) {
+            wifiSync = new WifiPreviewSync();
+        }
+        return wifiSync;
     }
 }
 
