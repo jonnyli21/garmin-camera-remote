@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -67,9 +70,23 @@ class MainActivity : ComponentActivity() {
     private var wifiSnapshot by mutableStateOf<WifiSnapshot?>(null)
     private var snapshotResult by mutableStateOf("")
     private var snapshotSetup by mutableStateOf<Job?>(null)
-    private var snapshotCertificate by mutableStateOf<Uri?>(null)
-    private val selectCertificate = registerForActivityResult(ActivityResultContracts.GetContent()) {
-        snapshotCertificate = it
+    private var snapshotProgress by mutableStateOf("")
+    private var snapshotSettings by mutableStateOf(WifiSnapshotSettings())
+    private var snapshotSettingsLoading by mutableStateOf(true)
+    private val snapshotStore by lazy { WifiSnapshotSettingsStore(this) }
+    private var savedSnapshotCertificate: Uri? = null
+    private val selectCertificate = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val previous = snapshotSettings.certificate
+                snapshotSettings = snapshotSettings.copy(certificate = uri)
+                if (previous != savedSnapshotCertificate && previous != uri) releaseSnapshotCertificate(previous)
+                snapshotResult = ""
+            } catch (_: SecurityException) {
+                snapshotResult = "Could not retain access to this certificate. Choose it from phone storage."
+            }
+        }
     }
     private var foreground = false
     private var hasCameraPermission by mutableStateOf(false)
@@ -110,6 +127,20 @@ class MainActivity : ComponentActivity() {
             previewSettings = { previewSettings },
         )
         link.start()
+        if (debuggable) {
+            lifecycleScope.launch {
+                try {
+                    snapshotSettings = withContext(Dispatchers.IO) { snapshotStore.load() }
+                    savedSnapshotCertificate = snapshotSettings.certificate
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    snapshotResult = "Could not read saved snapshot settings. Enter them again."
+                } finally {
+                    snapshotSettingsLoading = false
+                }
+            }
+        }
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -201,8 +232,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SnapshotControls() {
         var configuring by remember { mutableStateOf(false) }
-        var hostname by remember { mutableStateOf("") }
-        var password by remember { mutableStateOf("") }
+        val settings = snapshotSettings
         val snapshot = wifiSnapshot
         if (snapshot != null) {
             Text("Wi-Fi snapshot enabled for up to 2 minutes")
@@ -212,23 +242,39 @@ class MainActivity : ComponentActivity() {
                 else link.sendWifiSnapshotGrant(grant) { if (wifiSnapshot === snapshot) snapshotResult = it }
             }, enabled = link.available) { Text("Send snapshot session to watch") }
             TextButton(onClick = { stopWifiSnapshot("manual") }) { Text("Disable Wi-Fi snapshot") }
+        } else if (snapshotSettingsLoading) {
+            Text("Loading snapshot settings")
         } else if (snapshotSetup != null) {
-            Text("Loading snapshot certificate")
-        } else if (configuring) {
-            OutlinedTextField(hostname, { hostname = it }, label = { Text("Local HTTPS hostname") }, singleLine = true)
-            TextButton(onClick = {
-                password = ""
-                selectCertificate.launch("*/*")
-            }) { Text(if (snapshotCertificate == null) "Choose PKCS#12 certificate" else "Replace PKCS#12 certificate") }
-            OutlinedTextField(password, { password = it }, label = { Text("PKCS#12 password") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation())
+            Text(snapshotProgress)
+            TextButton(onClick = { stopWifiSnapshot("cancelled") }) { Text("Cancel") }
+        } else if (configuring || settings.certificate != null) {
+            OutlinedTextField(settings.hostname, { snapshotSettings = settings.copy(hostname = it) },
+                label = { Text("Local HTTPS hostname") }, singleLine = true)
+            TextButton(onClick = { selectCertificate.launch(arrayOf("*/*")) }) {
+                Text(if (settings.certificate == null) "Choose PKCS#12 certificate" else "Replace PKCS#12 certificate")
+            }
+            OutlinedTextField(settings.password, { snapshotSettings = settings.copy(password = it) },
+                label = { Text("PKCS#12 password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            if (settings.updateGoIp || GoIpSnapshotDns.supports(settings.hostname.trim().lowercase())) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Switch(settings.updateGoIp, { snapshotSettings = settings.copy(updateGoIp = it) })
+                    Text("Update GoIP when enabling Snapshot")
+                }
+                if (settings.updateGoIp) {
+                    OutlinedTextField(settings.goIpUsername, { snapshotSettings = settings.copy(goIpUsername = it) },
+                        label = { Text("GoIP Routerliste username") }, singleLine = true)
+                    OutlinedTextField(settings.goIpPassword, { snapshotSettings = settings.copy(goIpPassword = it) },
+                        label = { Text("GoIP Routerliste password") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                }
+            }
+            TextButton(onClick = { saveSnapshotSettings() }) { Text("Save snapshot settings") }
             val addresses = WifiPreviewProbe.addresses(intent.getBooleanExtra("wifi_probe_loopback", false))
             for (address in addresses) {
-                TextButton(onClick = {
-                    val certificate = snapshotCertificate ?: return@TextButton
-                    startWifiSnapshot(address, hostname.trim().lowercase(), certificate, password.toCharArray())
-                    password = ""
-                }, enabled = snapshotCertificate != null && hostname.isNotBlank() && viewfinder.ready) {
+                TextButton(onClick = { saveSnapshotSettings(address) },
+                    enabled = settings.certificate != null && settings.hostname.isNotBlank() && viewfinder.ready) {
                     Text("Enable Wi-Fi snapshot on ${address.hostAddress}")
                 }
             }
@@ -239,30 +285,66 @@ class MainActivity : ComponentActivity() {
         if (snapshotResult.isNotEmpty()) Text(snapshotResult)
     }
 
-    private fun startWifiSnapshot(address: InetAddress, hostname: String, certificate: Uri, password: CharArray) {
-        if (!debuggable || !foreground || snapshotSetup != null || wifiSnapshot != null) {
-            password.fill('\u0000')
+    private fun saveSnapshotSettings(address: InetAddress? = null) {
+        if (!debuggable || !foreground || snapshotSetup != null || wifiSnapshot != null) return
+        val settings = snapshotSettings.copy(hostname = snapshotSettings.hostname.trim().lowercase())
+        if (address != null && settings.updateGoIp && (!GoIpSnapshotDns.supports(settings.hostname) ||
+                settings.goIpUsername.isBlank() || settings.goIpPassword.isEmpty() || !address.isSiteLocalAddress)) {
+            snapshotResult = "GoIP needs a .goip.de hostname, Routerliste credentials and a private IPv4 interface."
             return
         }
         snapshotResult = ""
+        snapshotProgress = "Saving snapshot settings"
         snapshotSetup = lifecycleScope.launch {
+            var failure = "Could not save snapshot settings."
             try {
-                val tls = withContext(Dispatchers.IO) {
-                    val input = contentResolver.openInputStream(certificate) ?: throw IOException("Certificate unavailable")
-                    input.use { WifiSnapshot.tls(it, password, hostname) }
+                withContext(Dispatchers.IO) { snapshotStore.save(settings) }
+                if (savedSnapshotCertificate != settings.certificate) releaseSnapshotCertificate(savedSnapshotCertificate)
+                savedSnapshotCertificate = settings.certificate
+                snapshotSettings = settings
+                if (address == null) {
+                    snapshotResult = "Snapshot settings saved"
+                    return@launch
                 }
-                wifiSnapshot = WifiSnapshot(address, hostname, tls, viewfinder::requestSnapshot, viewfinder::cancelSnapshot) {
+                failure = "Could not read the snapshot certificate. Check the hostname, certificate and password."
+                snapshotProgress = "Loading snapshot certificate"
+                val tls = withContext(Dispatchers.IO) {
+                    val certificate = settings.certificate ?: throw IOException("Certificate unavailable")
+                    val input = contentResolver.openInputStream(certificate) ?: throw IOException("Certificate unavailable")
+                    val password = settings.password.toCharArray()
+                    try {
+                        input.use { WifiSnapshot.tls(it, password, settings.hostname) }
+                    } finally {
+                        password.fill('\u0000')
+                    }
+                }
+                if (settings.updateGoIp) {
+                    failure = "Could not confirm the GoIP address. Check mobile data, GoIP credentials and the selected interface."
+                    snapshotProgress = "Checking GoIP address"
+                    withContext(Dispatchers.IO) {
+                        GoIpSnapshotDns.ensureAddress(settings, address) {
+                            withContext(Dispatchers.Main) { snapshotProgress = "Updating GoIP and waiting for DNS" }
+                        }
+                    }
+                }
+                failure = "Could not start Wi-Fi snapshot on the selected interface."
+                wifiSnapshot = WifiSnapshot(address, settings.hostname, tls, viewfinder::requestSnapshot, viewfinder::cancelSnapshot) {
                     stopWifiSnapshot("expired")
                     snapshotResult = "Wi-Fi snapshot session expired"
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                snapshotResult = "Could not enable Wi-Fi snapshot. Check the hostname, certificate, password and interface."
+                snapshotResult = failure
             } finally {
-                password.fill('\u0000')
                 snapshotSetup = null
             }
+        }
+    }
+
+    private fun releaseSnapshotCertificate(uri: Uri?) {
+        if (uri != null) {
+            runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
     }
 
