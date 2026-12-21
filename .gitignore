@@ -10,3 +10,5 @@
 *.der
 *.pem
 *.key
+*.p12
+*.password

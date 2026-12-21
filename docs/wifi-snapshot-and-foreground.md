@@ -4,6 +4,31 @@ The debug **Snapshot** action fetches one new 64-pixel Preview Frame within Garm
 
 The snapshot listener uses HTTPS on port 18766. The original HTTP probe on port 18765 serves synthetic frames. A snapshot session lasts two minutes and serves one frame. It closes when disabled, when Android leaves the foreground, or when the session expires. Start a fresh session for each successful snapshot.
 
+## Issue the certificate from a Linux server
+
+Use a dedicated DNS name under a domain you control. The Linux server can issue the certificate while the local DNS name points to the Android phone. DNS validation uses the DNS provider for the domain. The server needs outbound access to the DNS provider and Let's Encrypt. [DNS-01 validation](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
+
+1. Install Certbot, its DNS plugin for your DNS provider, OpenSSL and `flock` on the Linux server. Choose the plugin for the service that hosts your public DNS records. The Cloudflare example uses a zone-scoped token in the credentials file as `dns_cloudflare_api_token = YOUR_TOKEN`. Set the file mode to `600`. [Certbot DNS plugins](https://eff-certbot.readthedocs.io/en/stable/using.html#dns-plugins) · [Cloudflare credentials](https://certbot-dns-cloudflare.readthedocs.io/en/stable/#credentials)
+2. Reserve the phone's Wi-Fi IPv4 address in your router. Set `PHONE_IPV4` to that reserved address and run the [setup script](../scripts/setup-wifi-snapshot.sh) on the Linux server. This example uses Cloudflare. Substitute your hostname, email, plugin and plugin options.
+
+   ```bash
+   bash scripts/setup-wifi-snapshot.sh camera-test.example.net "$PHONE_IPV4" \
+     you@example.net dns-cloudflare \
+     --dns-cloudflare-credentials "$HOME/.secrets/certbot-cloudflare.ini"
+   ```
+
+   The command accepts the Let's Encrypt subscriber agreement for the email you provide. [Let's Encrypt subscriber agreement](https://letsencrypt.org/repository/)
+
+3. Use the generated `camera-snapshot.dnsmasq.conf` if dnsmasq supplies DNS to your Wi-Fi clients. For other DNS servers or routers, add a local IPv4 A record with the hostname and the phone address from that file. Apply the DNS change using your router or resolver's instructions.
+4. Transfer `camera-snapshot.p12` to the phone privately. Use the hostname from the command and the password from `camera-snapshot.password` in Android diagnostics. The script prints the file paths. It stores its Certbot state and exports under `${XDG_DATA_HOME:-$HOME/.local/share}/garmin-camera-snapshot/<hostname>/`. Run the same command again when the certificate is due for renewal, then replace the bundle selected in Android. The export keeps the same password.
+
+For HTTP-01 validation, configure the Linux server to serve `/.well-known/acme-challenge/` for the camera hostname on public port 80. Temporarily point the camera hostname's public DNS at that server. While it resolves there, run the script with `webroot` and the writable document root that serves that path. Use the current phone hotspot gateway for `PHONE_IPV4`. After issuance, point the camera hostname back at the hotspot address. Repeat the DNS switch for renewal. [Let's Encrypt HTTP-01](https://letsencrypt.org/docs/challenge-types/#http-01-challenge) · [Certbot webroot](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot)
+
+```bash
+bash scripts/setup-wifi-snapshot.sh camera-test.example.net "$PHONE_IPV4" \
+  you@example.net webroot "$WEBROOT"
+```
+
 ## Physical snapshot
 
 1. Install the Android debug APK and the Venu 2 debug PRG using the [deployment instructions](../README.md). Pair the watch through Garmin Connect, then open **Camera Remote** on both devices. Prepare watch and Android logging using the [probe logging instructions](wifi-preview-probe.md#run-the-implemented-single-frame-probe). Retain raw logs locally.
@@ -22,7 +47,15 @@ The snapshot listener uses HTTPS on port 18766. The original HTTP probe on port 
 
 ## Physical evidence before this implementation
 
-The Venu 2 verified 243 synthetic frames in 30 seconds inside Garmin sync. Earlier foreground tests stopped after five responses at Fast cadence and two draws at the two-second cadence. Those runs establish the prior loss of foreground transfer. The two-minute gate on this build and the physical HTTPS snapshot are pending. [Prior probe results](wifi-preview-probe.md#physical-hotspot-result)
+The Venu 2 verified 243 synthetic frames in 30 seconds inside Garmin sync. Earlier foreground tests stopped after five responses at Fast cadence and two draws at the two-second cadence. Those runs establish the prior loss of foreground transfer. [Prior probe results](wifi-preview-probe.md#physical-hotspot-result)
+
+## Physical snapshot result
+
+The physical Venu 2 fetched and displayed a real camera frame through Garmin sync on the Android phone's hotspot. The first attempt reached the phone and exhausted its two-second TLS handshake wait. With an eight-second handshake timeout, a subsequent transfer negotiated TLS 1.2 in 5.758 s and returned HTTP 200 for a 48 × 64 frame. That frame was encoded at the darkest shade throughout. A follow-up against a brighter scene produced a visible frame on the watch. The tester confirmed the Snapshot framing in portrait and landscape.
+
+## Physical foreground result
+
+On the phone hotspot, the tester reported that **Sync 30 s** completed and that both **Cold 2 min** and **Sync + 2 min** failed. The foreground gate failed on this setup. The two-minute trials checked whether the previous foreground loss also occurred in the regular camera view, with the companion handler and shutter available. **Sync + 2 min** uses sync to establish the connection and places the timed trial after sync closes. The latest result is qualitative. Request failure codes, render timings, and the final transfer time were unavailable for these attempts. Bluetooth remains the live preview and shutter path for offline use.
 
 ## Virtual foreground result
 
