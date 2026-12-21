@@ -246,30 +246,7 @@ class LivePreview {
         }
         var id = receivedId;
         var started = System.getTimer();
-        var edge = image.width > image.height ? image.width : image.height;
-        var scale = DISPLAY_SIZE / edge;
-        var left = x + (DISPLAY_SIZE - image.width * scale) / 2;
-        var top = y + (DISPLAY_SIZE - image.height * scale) / 2;
-        var index = 0;
-        for (var row = 0; row < image.height; row++) {
-            var py = top + row * scale;
-            var runStart = 0;
-            var shade = -1;
-            for (var column = 0; column < image.width; column++) {
-                var packed = image.pixels[index / 4];
-                var gray = (packed >> (6 - (index % 4) * 2)) & 3;
-                if (gray != shade) {
-                    if (column > 0) {
-                        dc.fillRectangle(left + runStart * scale, py, (column - runStart) * scale, scale);
-                    }
-                    dc.setColor(gray * 0x555555, Graphics.COLOR_TRANSPARENT);
-                    shade = gray;
-                    runStart = column;
-                }
-                index++;
-            }
-            dc.fillRectangle(left + runStart * scale, py, (image.width - runStart) * scale, scale);
-        }
+        paintLivePreview(dc, x, y, image, DISPLAY_SIZE);
         if (id != null) {
             lastRenderedId = id;
             receivedId = null;
@@ -283,6 +260,34 @@ class LivePreview {
                 " used_b=" + System.getSystemStats().usedMemory);
         }
         return true;
+    }
+}
+
+function paintLivePreview(dc as Graphics.Dc, x as Number, y as Number, image as LivePreviewFrame,
+                          size as Number) as Void {
+    var edge = image.width > image.height ? image.width : image.height;
+    var scale = size / edge;
+    var left = x + (size - image.width * scale) / 2;
+    var top = y + (size - image.height * scale) / 2;
+    var index = 0;
+    for (var row = 0; row < image.height; row++) {
+        var py = top + row * scale;
+        var runStart = 0;
+        var shade = -1;
+        for (var column = 0; column < image.width; column++) {
+            var packed = image.pixels[index / 4];
+            var gray = (packed >> (6 - (index % 4) * 2)) & 3;
+            if (gray != shade) {
+                if (column > 0) {
+                    dc.fillRectangle(left + runStart * scale, py, (column - runStart) * scale, scale);
+                }
+                dc.setColor(gray * 0x555555, Graphics.COLOR_TRANSPARENT);
+                shade = gray;
+                runStart = column;
+            }
+            index++;
+        }
+        dc.fillRectangle(left + runStart * scale, py, (image.width - runStart) * scale, scale);
     }
 }
 

@@ -1,4 +1,5 @@
 import Toybox.Application;
+import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
@@ -11,6 +12,11 @@ class CameraRemoteApp extends Application.AppBase {
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
         var view = new CameraRemoteView();
         return [view, new CameraRemoteInput(view)];
+    }
+
+    function getSyncDelegate() as Communications.SyncDelegate? {
+        WifiPreview.logPendingSync("sync_delegate_requested");
+        return new WifiPreviewSync();
     }
 }
 
@@ -89,6 +95,9 @@ class CameraRemoteView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
             Graphics.TEXT_JUSTIFY_CENTER);
+        if (WifiPreview.endpoint() != null) {
+            drawWifiProbeButton(dc, centerX / 2, centerY, 102, 42, "Wi-Fi test", true);
+        }
     }
 
     private function previewButtonTop() as Number {
@@ -124,6 +133,10 @@ class CameraRemoteView extends WatchUi.View {
             link.ping();
         } else if (hitsPreview(offsetX.abs(), y)) {
             link.togglePreview();
+        } else if ((x - centerX / 2).abs() <= 51 && offsetY.abs() <= 21 &&
+                   WifiPreview.endpoint() != null) {
+            var probeView = new WifiPreviewView();
+            WatchUi.pushView(probeView, new WifiPreviewInput(probeView), WatchUi.SLIDE_IMMEDIATE);
         }
     }
 

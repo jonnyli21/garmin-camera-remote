@@ -221,6 +221,15 @@ internal class CompanionLink(
         preview.start(trial) { payload, report -> previewSends.add(send(device, payload, report = report)) }
     }
 
+    fun sendWifiProbeAddress(url: String, onResult: (String) -> Unit) {
+        val device = target ?: return
+        if (!foreground || !available) return
+        send(device, "1:wifi-probe:$url") { status ->
+            Log.i("CameraRemoteWifi", "event=provision_sdk status=$status url=$url")
+            onResult("Address send: $status")
+        }
+    }
+
     fun togglePreviewDelivery() {
         previewDeliveryPaused = !previewDeliveryPaused
         if (previewDeliveryPaused) stopLivePreview("delivery paused")

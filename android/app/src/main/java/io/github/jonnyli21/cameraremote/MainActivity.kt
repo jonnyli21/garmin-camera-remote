@@ -46,11 +46,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import java.io.IOException
+import java.net.InetAddress
 
 class MainActivity : ComponentActivity() {
     private lateinit var link: CompanionLink
     private lateinit var viewfinder: PhoneViewfinder
     private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private var wifiProbe by mutableStateOf<WifiPreviewProbe?>(null)
+    private var wifiProbeResult by mutableStateOf("")
     private var foreground = false
     private var hasCameraPermission by mutableStateOf(false)
     private var canRequestCameraPermission by mutableStateOf(true)
@@ -151,7 +155,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (showDiagnostics) WatchDiagnostics(link, debuggable, onClose = { showDiagnostics = false })
+        if (showDiagnostics) WatchDiagnostics(link, debuggable, onClose = {
+            stopWifiProbe("diagnostics_closed")
+            showDiagnostics = false
+        }) {
+            val probe = wifiProbe
+            if (probe == null) {
+                val addresses = WifiPreviewProbe.addresses(intent.getBooleanExtra("wifi_probe_loopback", false))
+                if (addresses.isEmpty()) Text("Join an IPv4 Wi-Fi network to run the probe")
+                for (address in addresses) {
+                    TextButton(onClick = { startWifiProbe(address) }) {
+                        Text("Start Wi-Fi probe on ${address.hostAddress}")
+                    }
+                }
+            } else {
+                Text(probe.url)
+                TextButton(onClick = { link.sendWifiProbeAddress(probe.url) { wifiProbeResult = it } },
+                    enabled = link.available) { Text("Send Wi-Fi address to watch") }
+                TextButton(onClick = { stopWifiProbe("manual") }) { Text("Stop Wi-Fi probe") }
+            }
+            if (wifiProbeResult.isNotEmpty()) Text(wifiProbeResult)
+        }
         if (showPreviewSettings) {
             WatchPreviewSettingsDialog(previewSettings, ::savePreviewSettings) { showPreviewSettings = false }
         }
@@ -240,6 +264,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        stopWifiProbe("activity_paused")
         foreground = false
         viewfinder.stop()
         link.pause()
@@ -249,6 +274,21 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         link.close()
         super.onDestroy()
+    }
+
+    private fun startWifiProbe(address: InetAddress) {
+        wifiProbeResult = ""
+        try {
+            wifiProbe = WifiPreviewProbe(address)
+        } catch (_: IOException) {
+            wifiProbeResult = "Could not listen on ${address.hostAddress}"
+        }
+    }
+
+    private fun stopWifiProbe(reason: String) {
+        wifiProbe?.stop(reason)
+        wifiProbe = null
+        wifiProbeResult = ""
     }
 }
 
@@ -308,7 +348,12 @@ private fun PreviewOption(label: String, selected: Boolean, onSelect: () -> Unit
 }
 
 @Composable
-private fun WatchDiagnostics(link: CompanionLink, debuggable: Boolean, onClose: () -> Unit) {
+private fun WatchDiagnostics(
+    link: CompanionLink,
+    debuggable: Boolean,
+    onClose: () -> Unit,
+    wifiControls: @Composable () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.watch_diagnostics)) },
@@ -327,6 +372,7 @@ private fun WatchDiagnostics(link: CompanionLink, debuggable: Boolean, onClose: 
                     Text(if (link.previewDeliveryPaused) "Resume preview delivery" else "Pause preview delivery")
                 }
                 if (debuggable) {
+                    wifiControls()
                     Text(
                         when {
                             link.testLinkDown -> "Simulated disconnect (10 seconds)"
