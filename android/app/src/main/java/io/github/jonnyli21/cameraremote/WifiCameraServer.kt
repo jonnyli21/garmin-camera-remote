@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -25,10 +26,16 @@ import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
-internal class WifiSnapshot(
+internal enum class WifiCameraMode(val route: String, val label: String, val durationMs: Long) {
+    SNAPSHOT("snapshot", "Wi-Fi snapshot", 120_000L),
+    PREVIEW("preview", "Wi-Fi preview", 300_000L),
+}
+
+internal class WifiCameraServer(
     address: InetAddress,
     hostname: String,
     tls: SSLContext,
+    val mode: WifiCameraMode,
     private val requestFrame: ((LivePreviewFrame?) -> Unit) -> Unit,
     private val cancelFrame: () -> Unit,
     private val onExpired: () -> Unit,
@@ -37,7 +44,7 @@ internal class WifiSnapshot(
     private val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also {
         SecureRandom().nextBytes(it)
     })
-    private val expires = SystemClock.elapsedRealtime() + SESSION_MS
+    private val expires = SystemClock.elapsedRealtime() + mode.durationMs
     private val listener = (tls.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
         try {
             enabledProtocols = supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
@@ -52,18 +59,20 @@ internal class WifiSnapshot(
     private var delivered = false
     private val expire = Runnable { onExpired() }
     private val url = "https://$hostname:$PORT"
+    private val route = mode.route
+    private val allowLoopback = address.isLoopbackAddress
 
     fun grant(): String? {
         val seconds = (expires - SystemClock.elapsedRealtime()) / 1000
         return synchronized(lock) {
-            if (listener.isClosed || delivered || seconds <= 0) null else "1:wifi-snapshot:$url|$token|$seconds"
+            if (listener.isClosed || delivered || seconds <= 0) null else "1:wifi-$route:$url|$token|$seconds"
         }
     }
 
     init {
-        handler.postDelayed(expire, SESSION_MS)
-        Log.i(TAG, "snapshot event=listening")
-        thread(name = "wifi-snapshot", isDaemon = true) {
+        handler.postDelayed(expire, mode.durationMs)
+        Log.i(TAG, "$route event=listening")
+        thread(name = "wifi-$route", isDaemon = true) {
             var connection = 0
             while (!listener.isClosed) {
                 var stage = "accept"
@@ -94,11 +103,19 @@ internal class WifiSnapshot(
             runCatching { client?.close() }
         }
         cancelFrame()
-        Log.i(TAG, "snapshot event=stopped reason=$reason")
+        Log.i(TAG, "$route event=stopped reason=$reason")
     }
 
     private fun serve(socket: SSLSocket, connection: Int) {
-        Log.i(TAG, "snapshot event=accepted connection=$connection handshake_timeout_ms=$HANDSHAKE_TIMEOUT_MS")
+        // A same-phone Garmin Connect proxy can reach the listener over Bluetooth.
+        // The explicit debug loopback listener allows the simulator's forwarded connection.
+        if (mode == WifiCameraMode.PREVIEW && !allowLoopback &&
+            (socket.inetAddress.isLoopbackAddress || NetworkInterface.getByInetAddress(socket.inetAddress) != null)
+        ) {
+            Log.i(TAG, "$route event=local_peer_rejected connection=$connection")
+            return
+        }
+        Log.i(TAG, "$route event=accepted connection=$connection handshake_timeout_ms=$HANDSHAKE_TIMEOUT_MS")
         val handshakeStarted = SystemClock.elapsedRealtime()
         try {
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
@@ -107,7 +124,7 @@ internal class WifiSnapshot(
             logFailure(connection, "tls_handshake", error)
             return
         }
-        Log.i(TAG, "snapshot event=tls_ready connection=$connection protocol=${socket.session.protocol}" +
+        Log.i(TAG, "$route event=tls_ready connection=$connection protocol=${socket.session.protocol}" +
             " elapsed_ms=${SystemClock.elapsedRealtime() - handshakeStarted}")
         val lines = try {
             readWifiRequest(socket).split("\r\n")
@@ -115,7 +132,8 @@ internal class WifiSnapshot(
             logFailure(connection, "http_headers", error)
             return
         }
-        val id = REQUEST.matchEntire(lines.first())?.groupValues?.get(1)
+        val request = REQUEST.matchEntire(lines.first())
+        val id = request?.takeIf { it.groupValues[1] == route }?.groupValues?.get(2)
         val credentials = lines.drop(1).filter { it.substringBefore(':').equals("Authorization", ignoreCase = true) }
         val credential = credentials.singleOrNull()?.substringAfter(':')?.trim().orEmpty()
         val authorized = MessageDigest.isEqual("Bearer $token".toByteArray(), credential.toByteArray())
@@ -143,8 +161,8 @@ internal class WifiSnapshot(
             logFailure(connection, "http_response", error)
             return
         }
-        if (status.startsWith("200")) synchronized(lock) { delivered = true }
-        Log.i(TAG, "snapshot event=response connection=$connection id=$id code=${status.take(3)}" +
+        if (mode == WifiCameraMode.SNAPSHOT && status.startsWith("200")) synchronized(lock) { delivered = true }
+        Log.i(TAG, "$route event=response connection=$connection id=$id code=${status.take(3)}" +
             " width=${body.optInt("width")} height=${body.optInt("height")} checksum=${body.optInt("checksum")}")
     }
 
@@ -153,7 +171,7 @@ internal class WifiSnapshot(
         // Provider messages can contain endpoint details. Record only known protocol error names.
         val reason = if (error is SSLException) TLS_REASON.find(error.message.orEmpty())?.value else null
         val detail = reason?.let { " tls_reason=$it" }.orEmpty()
-        Log.i(TAG, "snapshot event=connection_failed connection=$connection stage=$stage " +
+        Log.i(TAG, "$route event=connection_failed connection=$connection stage=$stage " +
             "type=${error.javaClass.simpleName}$detail")
     }
 
@@ -178,7 +196,6 @@ internal class WifiSnapshot(
     companion object {
         private const val PORT = 18766
         private const val HANDSHAKE_TIMEOUT_MS = 8000
-        private const val SESSION_MS = 120_000L
         private const val TAG = "CameraRemoteWifi"
         private val TLS_REASON = Regex(
             "\\b(?:(?:TLSV1|SSLV3)_ALERT_(?:UNKNOWN_CA|BAD_CERTIFICATE|CERTIFICATE_(?:UNKNOWN|EXPIRED)|" +
@@ -186,7 +203,7 @@ internal class WifiSnapshot(
                 "NO_SHARED_CIPHER|UNSUPPORTED_PROTOCOL|WRONG_VERSION_NUMBER)\\b",
             RegexOption.IGNORE_CASE,
         )
-        private val REQUEST = Regex("GET /snapshot\\?id=([0-9-]{1,48}) HTTP/1\\.[01]")
+        private val REQUEST = Regex("GET /(snapshot|preview)\\?id=([0-9-]{1,48}) HTTP/1\\.[01]")
         private val HOSTNAME = Regex("[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
 
         fun tls(input: InputStream, password: CharArray, hostname: String): SSLContext {

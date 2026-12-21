@@ -30,6 +30,7 @@ class CameraRemoteApp extends Application.AppBase {
 
 class CameraRemoteView extends WatchUi.View {
     private const PREVIEW_BUTTON_WIDTH = 168;
+    private const WIFI_PREVIEW_BUTTON_WIDTH = 208;
     private const PREVIEW_BUTTON_HEIGHT = 42;
 
     private var centerX as Number = 0;
@@ -173,11 +174,13 @@ class CameraRemoteView extends WatchUi.View {
         var wifiImage = foregroundTest.draw(dc, previewX, previewY, previewSize) ||
             drawSnapshot(dc, previewX, previewY, previewSize);
         var wifiDisplay = wifiImage || foregroundTest.active() || waitingForWarmup() || WifiSnapshot.pending();
-        var showProbe = !wifiDisplay && link.preview.hasFrame();
+        var showWifi = !wifiDisplay && link.wifiPreview.selected();
+        var wifiFrame = showWifi && link.wifiPreview.draw(dc, previewX, previewY, previewSize);
+        var showProbe = !wifiDisplay && !showWifi && link.preview.hasFrame();
         if (showProbe) {
             link.preview.draw(dc, previewX, previewY);
         }
-        var shown = !wifiDisplay && !showProbe && link.livePreview.draw(dc, previewX, previewY);
+        var shown = !wifiDisplay && !showWifi && !showProbe && link.livePreview.draw(dc, previewX, previewY);
         var enabled = link.canCapture();
         dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(centerX, centerY, radius);
@@ -204,6 +207,13 @@ class CameraRemoteView extends WatchUi.View {
             var wifiStatus = snapshotStatus.length() > 0 ? snapshotStatus : foregroundTest.status;
             dc.drawText(centerX, previewY + (wifiImage ? previewSize : previewSize / 2), Graphics.FONT_XTINY,
                 wifiStatus, Graphics.TEXT_JUSTIFY_CENTER);
+        } else if (wifiFrame) {
+            var labelY = previewY + previewSize;
+            dc.drawText(centerX, labelY, Graphics.FONT_XTINY, link.wifiPreview.status(), Graphics.TEXT_JUSTIFY_CENTER);
+            if (link.wifiPreview.stale()) {
+                dc.drawText(centerX, labelY + dc.getFontHeight(Graphics.FONT_XTINY), Graphics.FONT_XTINY,
+                    "Stale", Graphics.TEXT_JUSTIFY_CENTER);
+            }
         } else if (showProbe) {
             dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
                 link.preview.status, Graphics.TEXT_JUSTIFY_CENTER);
@@ -211,42 +221,61 @@ class CameraRemoteView extends WatchUi.View {
             dc.drawText(centerX, previewY + previewSize, Graphics.FONT_XTINY,
                 previewStatus, Graphics.TEXT_JUSTIFY_CENTER);
         } else {
-            drawPreviewButton(dc, enabled || link.livePreview.active);
+            drawPreviewButton(dc, enabled || link.livePreview.active || showWifi);
         }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        if (!wifiDisplay && (snapshotStatus.length() > 0 || foregroundTest.status.length() > 0)) {
+        if (!wifiDisplay && !showWifi && (snapshotStatus.length() > 0 || foregroundTest.status.length() > 0)) {
             dc.drawText(centerX, previewY + previewSize + 21, Graphics.FONT_XTINY,
                 snapshotStatus.length() > 0 ? snapshotStatus : foregroundTest.status, Graphics.TEXT_JUSTIFY_CENTER);
         }
         dc.drawText(centerX, centerY + radius, Graphics.FONT_XTINY, link.captureResult,
             Graphics.TEXT_JUSTIFY_CENTER);
-        if (WifiPreview.endpoint() != null) {
+        if (showsWifiTestButton()) {
             drawWifiProbeButton(dc, centerX / 2, centerY, 102, 42,
                 foregroundTest.active() || waitingForWarmup() ? "Stop test" : "Wi-Fi test", !WifiSnapshot.pending());
         }
-        if (WifiSnapshot.hasGrant() || WifiSnapshot.pending()) {
+        if (showsSnapshotButton()) {
             drawWifiProbeButton(dc, centerX * 3 / 2, centerY, 102, 42,
                 WifiSnapshot.pending() ? "Cancel" : "Snapshot", !foregroundTest.active() && !waitingForWarmup());
         }
     }
 
+    private function showsWifiTestButton() as Boolean {
+        return WifiPreview.endpoint() != null &&
+            (!link.wifiPreview.selected() || foregroundTest.active() || waitingForWarmup());
+    }
+
+    private function showsSnapshotButton() as Boolean {
+        return WifiSnapshot.pending() || (!link.wifiPreview.selected() && WifiSnapshot.hasGrant());
+    }
+
+    private function previewButtonStatus() as String {
+        if (link.wifiPreview.selected()) {
+            return link.wifiPreview.status();
+        }
+        return link.livePreview.active ? link.livePreview.status() : "";
+    }
+
     private function previewButtonTop() as Number {
         var top = previewY + (link.livePreview.DISPLAY_SIZE - PREVIEW_BUTTON_HEIGHT) / 2;
-        return link.livePreview.active ? top + 16 : top;
+        return previewButtonStatus().length() > 0 ? top + 16 : top;
     }
 
     private function drawPreviewButton(dc as Graphics.Dc, enabled as Boolean) as Void {
         var top = previewButtonTop();
-        if (link.livePreview.active) {
+        var wifi = link.wifiPreview.selected();
+        var width = wifi ? WIFI_PREVIEW_BUTTON_WIDTH : PREVIEW_BUTTON_WIDTH;
+        var status = previewButtonStatus();
+        if (status.length() > 0) {
             dc.drawText(centerX, top - dc.getFontHeight(Graphics.FONT_XTINY) - 4,
-                Graphics.FONT_XTINY, link.livePreview.status(), Graphics.TEXT_JUSTIFY_CENTER);
+                Graphics.FONT_XTINY, status, Graphics.TEXT_JUSTIFY_CENTER);
         }
         dc.setColor(enabled ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(centerX - PREVIEW_BUTTON_WIDTH / 2, top,
-            PREVIEW_BUTTON_WIDTH, PREVIEW_BUTTON_HEIGHT, PREVIEW_BUTTON_HEIGHT / 2);
+        dc.fillRoundedRectangle(centerX - width / 2, top,
+            width, PREVIEW_BUTTON_HEIGHT, PREVIEW_BUTTON_HEIGHT / 2);
         dc.setColor(enabled ? Graphics.COLOR_BLACK : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(centerX, top + PREVIEW_BUTTON_HEIGHT / 2, Graphics.FONT_XTINY,
-            link.livePreview.active ? "Pause preview" : "Show preview",
+        var label = wifi ? link.wifiPreview.buttonLabel() : (link.livePreview.active ? "Pause preview" : "Show preview");
+        dc.drawText(centerX, top + PREVIEW_BUTTON_HEIGHT / 2, Graphics.FONT_XTINY, label,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
@@ -262,7 +291,7 @@ class CameraRemoteView extends WatchUi.View {
         } else if (offsetX.abs() <= radius && y >= pingY && y < pingY + 24) {
             link.ping();
         } else if ((x - centerX / 2).abs() <= 51 && offsetY.abs() <= 21 &&
-                   WifiPreview.endpoint() != null && !WifiSnapshot.pending()) {
+                   showsWifiTestButton() && !WifiSnapshot.pending()) {
             if (foregroundTest.active()) {
                 foregroundTest.stop("stopped");
             } else if (waitingForWarmup()) {
@@ -272,7 +301,7 @@ class CameraRemoteView extends WatchUi.View {
                 WatchUi.pushView(probeView, new WifiPreviewInput(probeView), WatchUi.SLIDE_IMMEDIATE);
             }
         } else if ((x - centerX * 3 / 2).abs() <= 51 && offsetY.abs() <= 21 &&
-                   !foregroundTest.active() && !waitingForWarmup()) {
+                   showsSnapshotButton() && !foregroundTest.active() && !waitingForWarmup()) {
             if (WifiSnapshot.pending()) {
                 cancelSnapshot("Snapshot cancelled");
             } else if (WifiSnapshot.hasGrant()) {
@@ -297,11 +326,16 @@ class CameraRemoteView extends WatchUi.View {
 
     private function hitsPreview(distanceX as Number, y as Number) as Boolean {
         var previewSize = link.livePreview.DISPLAY_SIZE;
-        if (link.preview.hasFrame() || link.livePreview.hasFrame()) {
+        var wifi = link.wifiPreview.selected();
+        if (wifi && link.wifiPreview.hasFrame()) {
+            return distanceX <= previewSize && y >= previewY && y <= previewY + previewSize + 40;
+        }
+        if (!wifi && (link.preview.hasFrame() || link.livePreview.hasFrame())) {
             return distanceX <= previewSize && y >= previewY && y <= previewY + previewSize + 20;
         }
         var top = previewButtonTop();
-        return distanceX <= PREVIEW_BUTTON_WIDTH / 2 &&
+        var width = wifi ? WIFI_PREVIEW_BUTTON_WIDTH : PREVIEW_BUTTON_WIDTH;
+        return distanceX <= width / 2 &&
             y >= top && y < top + PREVIEW_BUTTON_HEIGHT;
     }
 }

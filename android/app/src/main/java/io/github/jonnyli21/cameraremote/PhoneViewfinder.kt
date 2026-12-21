@@ -54,7 +54,7 @@ internal class PhoneViewfinder(
     private var cameraInfo: CameraInfo? = null
     private var previewRotation = 0
     private var previewRequested: PreviewRequest? = null
-    private var snapshotRequested: ((LivePreviewFrame?) -> Unit)? = null
+    private var wifiFrameRequested: PreviewRequest? = null
     private var cameraState: LiveData<CameraState>? = null
     private val cameraObserver = Observer<CameraState> { updateState() }
     private val streamObserver = Observer<PreviewView.StreamState> { updateState() }
@@ -107,15 +107,15 @@ internal class PhoneViewfinder(
                     val request = previewRequested?.takeIf {
                         upright
                     }
-                    val snapshot = snapshotRequested?.takeIf { upright }
+                    val wifi = wifiFrameRequested?.takeIf { upright }
                     val previewFrame: LivePreviewFrame?
-                    val snapshotFrame: LivePreviewFrame?
+                    val wifiFrame: LivePreviewFrame?
                     try {
                         previewFrame = request?.let { encodeFrame(image, it.edge) }
-                        snapshotFrame = when {
-                            snapshot == null -> null
-                            request?.edge == PreviewSize.DETAIL.edge -> previewFrame
-                            else -> encodeFrame(image, PreviewSize.DETAIL.edge)
+                        wifiFrame = when {
+                            wifi == null -> null
+                            request?.edge == wifi.edge -> previewFrame
+                            else -> encodeFrame(image, wifi.edge)
                         }
                     } finally {
                         image.close()
@@ -124,9 +124,9 @@ internal class PhoneViewfinder(
                         previewRequested = null
                         request.complete(previewFrame)
                     }
-                    if (snapshot != null) {
-                        snapshotRequested = null
-                        snapshot(snapshotFrame)
+                    if (wifi != null) {
+                        wifiFrameRequested = null
+                        wifi.complete(wifiFrame)
                     }
                 }
                 // Frame the rear camera at 4:3 in landscape and 3:4 in portrait.
@@ -168,8 +168,7 @@ internal class PhoneViewfinder(
         cameraState = null
         cameraInfo = null
         previewRequested = null
-        snapshotRequested?.invoke(null)
-        snapshotRequested = null
+        cancelWifiFrame()
         analysis?.clearAnalyzer()
         provider?.unbind(*listOfNotNull(previewUseCase, imageCapture, analysis).toTypedArray())
         previewUseCase = null
@@ -182,12 +181,14 @@ internal class PhoneViewfinder(
         if (prepareAnalysis()) previewRequested = PreviewRequest(edge, onFrame) else onFrame(null)
     }
 
-    fun requestSnapshot(onFrame: (LivePreviewFrame?) -> Unit) {
-        if (prepareAnalysis()) snapshotRequested = onFrame else onFrame(null)
+    fun requestWifiFrame(edge: Int, onFrame: (LivePreviewFrame?) -> Unit) {
+        if (prepareAnalysis()) wifiFrameRequested = PreviewRequest(edge, onFrame) else onFrame(null)
     }
 
-    fun cancelSnapshot() {
-        snapshotRequested = null
+    fun cancelWifiFrame() {
+        val request = wifiFrameRequested
+        wifiFrameRequested = null
+        request?.complete?.invoke(null)
     }
 
     private fun prepareAnalysis(): Boolean {

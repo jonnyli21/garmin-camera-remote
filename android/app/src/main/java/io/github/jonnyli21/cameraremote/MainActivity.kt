@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
     private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var wifiProbe by mutableStateOf<WifiPreviewProbe?>(null)
     private var wifiProbeResult by mutableStateOf("")
-    private var wifiSnapshot by mutableStateOf<WifiSnapshot?>(null)
+    private var wifiCameraServer by mutableStateOf<WifiCameraServer?>(null)
     private var snapshotResult by mutableStateOf("")
     private var snapshotSetup by mutableStateOf<Job?>(null)
     private var snapshotProgress by mutableStateOf("")
@@ -233,20 +233,20 @@ class MainActivity : ComponentActivity() {
     private fun SnapshotControls() {
         var configuring by remember { mutableStateOf(false) }
         val settings = snapshotSettings
-        val snapshot = wifiSnapshot
-        if (snapshot != null) {
-            Text("Wi-Fi snapshot enabled for up to 2 minutes")
+        val server = wifiCameraServer
+        if (server != null) {
+            Text("${server.mode.label} enabled for up to ${server.mode.durationMs / 60_000} minutes")
             TextButton(onClick = {
-                val grant = snapshot.grant()
+                val grant = server.grant()
                 if (grant == null) snapshotResult = "End this session and enable a new one"
-                else link.sendWifiSnapshotGrant(grant) { if (wifiSnapshot === snapshot) snapshotResult = it }
-            }, enabled = link.available) { Text("Send snapshot session to watch") }
-            TextButton(onClick = { stopWifiSnapshot("manual") }) { Text("Disable Wi-Fi snapshot") }
+                else link.sendWifiCameraGrant(server.mode, grant) { if (wifiCameraServer === server) snapshotResult = it }
+            }, enabled = link.available) { Text("Send ${server.mode.route} session to watch") }
+            TextButton(onClick = { stopWifiCameraServer("manual") }) { Text("Disable ${server.mode.label}") }
         } else if (snapshotSettingsLoading) {
             Text("Loading snapshot settings")
         } else if (snapshotSetup != null) {
             Text(snapshotProgress)
-            TextButton(onClick = { stopWifiSnapshot("cancelled") }) { Text("Cancel") }
+            TextButton(onClick = { stopWifiCameraServer("cancelled") }) { Text("Cancel") }
         } else if (configuring || settings.certificate != null) {
             OutlinedTextField(settings.hostname, { snapshotSettings = settings.copy(hostname = it) },
                 label = { Text("Local HTTPS hostname") }, singleLine = true)
@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity() {
             if (settings.updateGoIp || GoIpSnapshotDns.supports(settings.hostname.trim().lowercase())) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Switch(settings.updateGoIp, { snapshotSettings = settings.copy(updateGoIp = it) })
-                    Text("Update GoIP when enabling Snapshot")
+                    Text("Update GoIP when enabling Wi-Fi camera")
                 }
                 if (settings.updateGoIp) {
                     OutlinedTextField(settings.goIpUsername, { snapshotSettings = settings.copy(goIpUsername = it) },
@@ -273,20 +273,23 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick = { saveSnapshotSettings() }) { Text("Save snapshot settings") }
             val addresses = WifiPreviewProbe.addresses(intent.getBooleanExtra("wifi_probe_loopback", false))
             for (address in addresses) {
-                TextButton(onClick = { saveSnapshotSettings(address) },
-                    enabled = settings.certificate != null && settings.hostname.isNotBlank() && viewfinder.ready) {
-                    Text("Enable Wi-Fi snapshot on ${address.hostAddress}")
+                for (mode in WifiCameraMode.entries) {
+                    TextButton(onClick = { saveSnapshotSettings(address, mode) },
+                        enabled = settings.certificate != null && settings.hostname.isNotBlank() && viewfinder.ready) {
+                        val label = if (mode == WifiCameraMode.PREVIEW) "experimental ${mode.label}" else mode.label
+                        Text("Enable $label on ${address.hostAddress}")
+                    }
                 }
             }
-            if (addresses.isEmpty()) Text("Join an IPv4 Wi-Fi network to enable the snapshot")
+            if (addresses.isEmpty()) Text("Join an IPv4 Wi-Fi network to enable the Wi-Fi camera")
         } else {
-            TextButton(onClick = { configuring = true }) { Text("Configure Wi-Fi snapshot") }
+            TextButton(onClick = { configuring = true }) { Text("Configure Wi-Fi camera") }
         }
         if (snapshotResult.isNotEmpty()) Text(snapshotResult)
     }
 
-    private fun saveSnapshotSettings(address: InetAddress? = null) {
-        if (!debuggable || !foreground || snapshotSetup != null || wifiSnapshot != null) return
+    private fun saveSnapshotSettings(address: InetAddress? = null, mode: WifiCameraMode = WifiCameraMode.SNAPSHOT) {
+        if (!debuggable || !foreground || snapshotSetup != null || wifiCameraServer != null) return
         val settings = snapshotSettings.copy(hostname = snapshotSettings.hostname.trim().lowercase())
         if (address != null && settings.updateGoIp && (!GoIpSnapshotDns.supports(settings.hostname) ||
                 settings.goIpUsername.isBlank() || settings.goIpPassword.isEmpty() || !address.isSiteLocalAddress)) {
@@ -306,14 +309,14 @@ class MainActivity : ComponentActivity() {
                     snapshotResult = "Snapshot settings saved"
                     return@launch
                 }
-                failure = "Could not read the snapshot certificate. Check the hostname, certificate and password."
-                snapshotProgress = "Loading snapshot certificate"
+                failure = "Could not read the Wi-Fi camera certificate. Check the hostname, certificate and password."
+                snapshotProgress = "Loading Wi-Fi camera certificate"
                 val tls = withContext(Dispatchers.IO) {
                     val certificate = settings.certificate ?: throw IOException("Certificate unavailable")
                     val input = contentResolver.openInputStream(certificate) ?: throw IOException("Certificate unavailable")
                     val password = settings.password.toCharArray()
                     try {
-                        input.use { WifiSnapshot.tls(it, password, settings.hostname) }
+                        input.use { WifiCameraServer.tls(it, password, settings.hostname) }
                     } finally {
                         password.fill('\u0000')
                     }
@@ -327,10 +330,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                failure = "Could not start Wi-Fi snapshot on the selected interface."
-                wifiSnapshot = WifiSnapshot(address, settings.hostname, tls, viewfinder::requestSnapshot, viewfinder::cancelSnapshot) {
-                    stopWifiSnapshot("expired")
-                    snapshotResult = "Wi-Fi snapshot session expired"
+                failure = "Could not start ${mode.label} on the selected interface."
+                wifiCameraServer = WifiCameraServer(address, settings.hostname, tls, mode, { onFrame ->
+                    if (mode == WifiCameraMode.PREVIEW && link.capturePending) {
+                        onFrame(null)
+                    } else {
+                        val edge = if (mode == WifiCameraMode.PREVIEW) previewSettings.size.edge else PreviewSize.DETAIL.edge
+                        viewfinder.requestWifiFrame(edge, onFrame)
+                    }
+                }, viewfinder::cancelWifiFrame) {
+                    stopWifiCameraServer("expired")
+                    snapshotResult = "${mode.label} session expired"
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -348,10 +358,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun stopWifiSnapshot(reason: String) {
+    private fun stopWifiCameraServer(reason: String) {
         snapshotSetup?.cancel()
-        wifiSnapshot?.stop(reason)
-        wifiSnapshot = null
+        wifiCameraServer?.stop(reason)
+        wifiCameraServer = null
         snapshotResult = ""
     }
 
@@ -439,7 +449,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         stopWifiProbe("activity_paused")
-        stopWifiSnapshot("activity_paused")
+        stopWifiCameraServer("activity_paused")
         foreground = false
         viewfinder.stop()
         link.pause()

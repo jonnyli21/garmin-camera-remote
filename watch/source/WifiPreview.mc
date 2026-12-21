@@ -104,6 +104,7 @@ class WifiPreview {
     private var runStarted as Number = 0;
     private var route as String = "";
     private var token as String? = null;
+    private const TIMEOUT_MS = 15000;
 
     function initialize(testMode as String, run as String, endpointUrl as String, onDone as Method) {
         mode = testMode;
@@ -116,6 +117,11 @@ class WifiPreview {
     function startSnapshot(credential as String) as Void {
         token = credential;
         start("snapshot");
+    }
+
+    function startLivePreview(credential as String) as Void {
+        token = credential;
+        start("preview");
     }
 
     function start(firstRoute as String) as Void {
@@ -131,7 +137,7 @@ class WifiPreview {
             log("event=request route=" + route + connectionState());
         }
         try {
-            timeout.start(method(:onTimeout), 15000, false);
+            timeout.start(method(:onTimeout), TIMEOUT_MS, false);
             var headers = {};
             if (token != null) {
                 headers["Authorization"] = "Bearer " + token;
@@ -149,6 +155,10 @@ class WifiPreview {
 
     function onResponse(code as Number, data as Communications.ContentType?) as Void {
         if (!active) {
+            return;
+        }
+        if (System.getTimer() - started >= TIMEOUT_MS) {
+            onTimeout();
             return;
         }
         timeout.stop();
@@ -170,10 +180,7 @@ class WifiPreview {
         }
         var width = data["width"];
         var height = data["height"];
-        var snapshot = "snapshot".equals(route);
-        if (!(width instanceof Number) || !(height instanceof Number) ||
-            (snapshot ? (width < 1 || height < 1 || width > 64 || height > 64 || (width != 64 && height != 64)) :
-                (width != 48 || height != 64))) {
+        if (!(width instanceof Number) || !(height instanceof Number) || !validDimensions(width, height)) {
             finish("Invalid dimensions", null);
             return;
         }
@@ -196,6 +203,14 @@ class WifiPreview {
             return;
         }
         finish("Frame verified", frame);
+    }
+
+    private function validDimensions(width as Number, height as Number) as Boolean {
+        if ("frame".equals(route)) {
+            return width == 48 && height == 64;
+        }
+        var edge = width > height ? width : height;
+        return width > 0 && height > 0 && (edge == 64 || (edge == 32 && "preview".equals(route)));
     }
 
     function onTimeout() as Void {

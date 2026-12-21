@@ -140,6 +140,7 @@ internal class CompanionLink(
     private val canCommunicate: Boolean get() = foreground && transportConnected && !testLinkDown
     val canPing: Boolean get() = canCommunicate && !pacedPreview && pending?.manual != true
     val canSendPreview: Boolean get() = available && activeCapture == null && !preview.running && livePreviewId == null
+    val capturePending: Boolean get() = activeCapture != null
 
     fun start() = sdk.initialize(activity, false, this)
 
@@ -230,12 +231,12 @@ internal class CompanionLink(
         }
     }
 
-    fun sendWifiSnapshotGrant(grant: String, onResult: (String) -> Unit) {
+    fun sendWifiCameraGrant(mode: WifiCameraMode, grant: String, onResult: (String) -> Unit) {
         val device = target ?: return
         if (!foreground || !available) return
         send(device, grant) { status ->
-            Log.i("CameraRemoteWifi", "snapshot event=provision_sdk status=$status")
-            onResult("Snapshot session send: $status")
+            Log.i("CameraRemoteWifi", "${mode.route} event=provision_sdk status=$status")
+            onResult("${mode.label} session send: $status")
         }
     }
 

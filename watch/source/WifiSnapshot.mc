@@ -22,38 +22,45 @@ class WifiSnapshot {
 
     static function provision(payload as String) as Boolean {
         var prefix = "1:wifi-snapshot:";
-        if (!enabled() || payload.length() <= prefix.length() ||
+        if (!enabled() || payload.length() < prefix.length() ||
             !prefix.equals(payload.substring(0, prefix.length()))) {
             return false;
         }
+        var grant = parseGrant(payload, prefix, 120);
+        if (grant != null) {
+            Application.Storage.setValue(GRANT, grant);
+            System.println("wifi snapshot event=provisioned");
+            WatchUi.requestUpdate();
+        }
+        return true;
+    }
+
+    static function parseGrant(payload as String, prefix as String, maxTtl as Number) as [String, String, Number] or Null {
         var first = payload.find("|");
         if (first == null || first > prefix.length() + 267 || first <= prefix.length() + 14) {
-            return true;
+            return null;
         }
         var url = payload.substring(prefix.length(), first) as String;
         var https = "https://";
         var port = ":18766";
         if (!https.equals(url.substring(0, https.length())) ||
             !port.equals(url.substring(url.length() - port.length(), null))) {
-            return true;
+            return null;
         }
         var host = url.substring(https.length(), url.length() - port.length()) as String;
         if (!charactersAllowed(host, "abcdefghijklmnopqrstuvwxyz0123456789.-") ||
             payload.length() <= first + 45 || payload.length() > first + 48 ||
             !"|".equals(payload.substring(first + 44, first + 45))) {
-            return true;
+            return null;
         }
         var token = payload.substring(first + 1, first + 44) as String;
         var ttl = payload.substring(first + 45, null) as String;
         var seconds = ttl.toNumber();
         if (!charactersAllowed(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") ||
-            !charactersAllowed(ttl, "0123456789") || seconds == null || seconds < 1 || seconds > 120) {
-            return true;
+            !charactersAllowed(ttl, "0123456789") || seconds == null || seconds < 1 || seconds > maxTtl) {
+            return null;
         }
-        Application.Storage.setValue(GRANT, [url, token, Time.now().value() + seconds]);
-        System.println("wifi snapshot event=provisioned");
-        WatchUi.requestUpdate();
-        return true;
+        return [url, token, Time.now().value() + seconds];
     }
 
     private static function charactersAllowed(value as String, allowed as String) as Boolean {

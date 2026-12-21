@@ -98,6 +98,10 @@ class LivePreview {
         return frame != null;
     }
 
+    function refreshInterval() as Number {
+        return refreshMs;
+    }
+
     function start() as Void {
         active = true;
         unavailable = false;

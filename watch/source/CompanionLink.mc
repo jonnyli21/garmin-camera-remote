@@ -44,6 +44,7 @@ class CompanionLink {
     var captureResult as String = "";
     var preview as PreviewProbe = new PreviewProbe();
     var livePreview as LivePreview = new LivePreview();
+    var wifiPreview as WifiLivePreview = new WifiLivePreview();
 
     function initialize() {
         session = Time.now().value().toString() + "-" + System.getTimer();
@@ -68,6 +69,7 @@ class CompanionLink {
         result = "";
         preview.reset();
         livePreview.reset();
+        wifiPreview.reset();
     }
 
     function canCapture() as Boolean {
@@ -92,13 +94,17 @@ class CompanionLink {
         usedOffer = offer;
         captureResult = "Taking photo…";
         livePreview.cancelPending("capture_requested");
+        wifiPreview.cancelPending("capture_requested");
         WatchUi.requestUpdate();
         System.println("shutter press id=" + offer);
         Communications.transmit(TAKE + offer, null, new ShutterListener(self, offer));
     }
 
     function togglePreview() as Void {
-        if (livePreview.active && !preview.hasFrame()) {
+        if (wifiPreview.selected()) {
+            wifiPreview.toggle();
+            wifiPreview.check(capturePending(), livePreview.refreshInterval());
+        } else if (livePreview.active && !preview.hasFrame()) {
             livePreview.pause();
         } else if (canCapture()) {
             preview.reset();
@@ -108,7 +114,8 @@ class CompanionLink {
     }
 
     private function refreshPreview(now as Number) as Void {
-        if (canCapture() && pendingId == null && expectedAck == null && (!supportsPacedPreview || previewSlot) &&
+        if (!wifiPreview.selected() && canCapture() && pendingId == null && expectedAck == null &&
+            (!supportsPacedPreview || previewSlot) &&
             !preview.hasFrame() && livePreview.refreshDue(now)) {
             previewSlot = false;
             sequence += 1;
@@ -137,6 +144,7 @@ class CompanionLink {
     function checkLink() as Void {
         var now = System.getTimer();
         livePreview.check(now);
+        wifiPreview.check(capturePending(), livePreview.refreshInterval());
         if (pendingId != null && now - sentAt >= TIMEOUT_MS) {
             failPing();
         }
@@ -208,6 +216,12 @@ class CompanionLink {
             return;
         }
         if (!(payload instanceof String)) {
+            return;
+        }
+        if (wifiPreview.provision(payload)) {
+            if (wifiPreview.selected() && livePreview.active) {
+                livePreview.pause();
+            }
             return;
         }
         if (WifiSnapshot.provision(payload) || WifiPreview.provision(payload)) {
